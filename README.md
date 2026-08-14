@@ -12,9 +12,20 @@ channel.
 The YouTube API pays 1,600 quota units per upload out of a daily 10,000, so six
 videos a day go up automatically and the rest are uploaded through the website.
 
-`--publish` lists what it could not take and writes `output/upload_sheet.md`
-with the title, description and tags for every video, ready to paste. After
-uploading those by hand, record them:
+For those, run the guided walk-through:
+
+```
+dart run :shorts_factory --hand-off
+```
+
+It goes video by video: reveals the file in Finder so it can be dragged onto
+youtube.com/upload, puts the description on the clipboard, then the tag line,
+then records what actually went up. The title needs no step — YouTube reads it
+from the file name, and every file is named after its title.
+
+`output/upload_sheet.md` holds the same fields as a plain document, for when
+uploading from another machine. After uploading by hand without the
+walk-through, record it manually:
 
 ```
 dart run :shorts_factory --mark-published 7,8,9,10

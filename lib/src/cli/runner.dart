@@ -18,6 +18,7 @@ import '../footage/pexels_client.dart';
 import '../models/idea.dart';
 import '../models/script.dart';
 import '../models/youtube_metadata.dart';
+import '../publish/handoff.dart';
 import '../publish/metadata_generator.dart';
 import '../publish/review.dart';
 import '../publish/youtube_auth.dart';
@@ -96,6 +97,11 @@ class Runner {
       } finally {
         auth.close();
       }
+    }
+
+    if (args.flag('hand-off')) {
+      await _runHandoffStage(log, videoDir: args.option('videos'));
+      return ExitCodes.ok;
     }
 
     if (args.flag('upload-sheet')) {
@@ -688,6 +694,52 @@ class Runner {
     log.say('Saved: ${paths.publishedFile}');
   }
 
+  /// Feeds the upload form one field at a time and records what went up.
+  Future<void> _runHandoffStage(Logger log, {String? videoDir}) async {
+    final metadata = _loadExistingMetadata();
+    if (metadata.isEmpty) {
+      throw PermanentFailure(
+        'No metadata for this batch. Run --generate-metadata first.',
+      );
+    }
+
+    final approvals = ReviewSession.load(paths.approvalsFile);
+    final published = YoutubeUploader.load(paths.publishedFile);
+
+    final items = <HandoffItem>[];
+    final ordered = metadata.values.toList()
+      ..sort((a, b) => a.scriptId.compareTo(b.scriptId));
+    for (final entry in ordered) {
+      // A video that was rejected in review must not be offered here; the
+      // whole point of the review stage is that nothing skips past it.
+      final decision = approvals[entry.scriptId];
+      if (decision != null && !decision.approved) continue;
+      if (published.containsKey(entry.scriptId)) continue;
+
+      final path = _findVideo(entry.scriptId, entry.title, videoDir);
+      if (path == null) {
+        log.warn('#${entry.scriptId}: file not found, skipping.');
+        continue;
+      }
+      items.add(HandoffItem(
+        scriptId: entry.scriptId,
+        title: entry.title,
+        description: entry.descriptionForUpload,
+        tags: entry.hashtags,
+        videoPath: path,
+      ));
+    }
+
+    final done = await HandoffSession(log: log).run(items);
+    if (done.isEmpty) {
+      log.say('');
+      log.say('Nothing recorded.');
+      return;
+    }
+
+    _markPublishedByHand(done.join(','), log);
+  }
+
   /// Writes a copy-paste sheet for the videos that go up by hand.
   ///
   /// The API covers part of a day's output; the rest is uploaded through the
@@ -1137,6 +1189,11 @@ class Runner {
         'generate-metadata',
         negatable: false,
         help: 'Write YouTube titles, descriptions and hashtags.',
+      )
+      ..addFlag(
+        'hand-off',
+        negatable: false,
+        help: 'Walk through uploading by hand, one field at a time.',
       )
       ..addFlag(
         'upload-sheet',
