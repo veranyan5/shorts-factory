@@ -1,0 +1,1248 @@
+import 'dart:io';
+
+import 'package:args/args.dart';
+import 'package:path/path.dart' as p;
+
+import '../config/app_config.dart';
+import '../core/env.dart';
+import '../core/json_io.dart';
+import '../core/logger.dart';
+import '../core/paths.dart';
+import '../core/retry.dart';
+import '../ideas/idea_generator.dart';
+import '../ideas/idea_selector.dart';
+import '../llm/llm_factory.dart';
+import '../llm/llm_provider.dart';
+import '../footage/clip_selector.dart';
+import '../footage/pexels_client.dart';
+import '../models/idea.dart';
+import '../models/script.dart';
+import '../models/youtube_metadata.dart';
+import '../publish/metadata_generator.dart';
+import '../publish/review.dart';
+import '../publish/youtube_auth.dart';
+import '../publish/youtube_uploader.dart';
+import '../render/short_builder.dart';
+import '../scripts/script_generator.dart';
+import '../render/ffmpeg.dart';
+import '../voice/tts_factory.dart';
+
+/// Exit codes so the CLI is usable from scripts and cron.
+class ExitCodes {
+  static const ok = 0;
+  static const usageError = 64;
+  static const configError = 78;
+  static const runtimeError = 70;
+}
+
+class Runner {
+  Runner({ProjectPaths? paths})
+      : paths = paths ?? ProjectPaths.fromCurrentDirectory();
+
+  final ProjectPaths paths;
+
+  Future<int> run(List<String> arguments) async {
+    final parser = _buildParser();
+
+    final ArgResults args;
+    try {
+      args = parser.parse(arguments);
+    } on FormatException catch (e) {
+      stderr.writeln('Error: ${e.message}\n');
+      stdout.writeln(_usage(parser));
+      return ExitCodes.usageError;
+    }
+
+    if (args.flag('help')) {
+      stdout.writeln(_usage(parser));
+      return ExitCodes.ok;
+    }
+
+    paths.ensureDirectories();
+
+    final log = Logger(
+      minLevel: args.flag('verbose') ? LogLevel.debug : LogLevel.info,
+      logFile: File(paths.logFileFor(DateTime.now())),
+    );
+
+    final AppConfig config;
+    try {
+      config = _applyOverrides(AppConfig.load(paths.configFile), args);
+    } on ConfigException catch (e) {
+      log.error(e.message);
+      return ExitCodes.configError;
+    }
+
+    final env = Env.load(paths.envFile);
+
+    if (args.flag('status')) {
+      _printStatus(config, log);
+      return ExitCodes.ok;
+    }
+
+    if (args.flag('youtube-login')) {
+      final auth = YoutubeAuth(
+        clientId: env['GOOGLE_CLIENT_ID'] ?? '',
+        clientSecret: env['GOOGLE_CLIENT_SECRET'] ?? '',
+        tokenFile: paths.youtubeTokenFile,
+        log: log,
+      );
+      try {
+        await auth.signIn();
+        return ExitCodes.ok;
+      } on PermanentFailure catch (e) {
+        log.error(e.message);
+        return ExitCodes.configError;
+      } finally {
+        auth.close();
+      }
+    }
+
+    if (args.flag('upload-sheet')) {
+      _writeUploadSheet(log, videoDir: args.option('videos'));
+      return ExitCodes.ok;
+    }
+
+    final marked = args.option('mark-published');
+    if (marked != null) {
+      try {
+        _markPublishedByHand(marked, log);
+        return ExitCodes.ok;
+      } on PermanentFailure catch (e) {
+        log.error(e.message);
+        return ExitCodes.runtimeError;
+      }
+    }
+
+    if (args.flag('publish')) {
+      try {
+        await _runPublishStage(
+          env,
+          log,
+          videoDir: args.option('videos'),
+          privacy: args.option('privacy') ?? 'private',
+        );
+        return ExitCodes.ok;
+      } on PermanentFailure catch (e) {
+        log.error(e.message);
+        return ExitCodes.runtimeError;
+      }
+    }
+
+    // Reviewing touches no API at all.
+    if (args.flag('review')) {
+      try {
+        await _runReviewStage(log,
+            force: args.flag('force'), videoDir: args.option('videos'));
+        return ExitCodes.ok;
+      } on PermanentFailure catch (e) {
+        log.error(e.message);
+        return ExitCodes.runtimeError;
+      }
+    }
+
+    // The video stage reads scripts from disk and never calls the LLM, so it
+    // runs before a provider is created — no API key needed to render.
+    if (args.flag('make-video')) {
+      try {
+        await _runVideoStage(config, env, log,
+            scriptId: args.option('script'),
+            voiceProvider: args.option('voice'),
+            renderAll: args.flag('all'));
+        return ExitCodes.ok;
+      } on MissingEnvKeyException catch (e) {
+        log.error(e.toString());
+        return ExitCodes.configError;
+      } on PermanentFailure catch (e) {
+        log.error(e.message);
+        return ExitCodes.runtimeError;
+      }
+    }
+
+    final llm = createLlmProvider(config, env);
+    _printBanner(config, llm, log);
+
+    try {
+      await llm.ensureReady();
+
+      final onlyIdeas = args.flag('generate-ideas');
+      final onlyScripts = args.flag('generate-scripts');
+      final onlyMetadata = args.flag('generate-metadata');
+      final runAll = !onlyIdeas && !onlyScripts && !onlyMetadata;
+
+      if (runAll || onlyIdeas) {
+        await _runIdeasStage(config, llm, log, force: args.flag('force'));
+      }
+      if (runAll || onlyScripts) {
+        await _runScriptsStage(config, llm, log, force: args.flag('force'));
+      }
+      if (runAll || onlyMetadata) {
+        await _runMetadataStage(config, llm, log);
+      }
+
+      if (runAll) {
+        log.say('');
+        log.say('Scripts and upload metadata are ready. Render with:');
+        log.say('  dart run :shorts_factory --make-video --all');
+      }
+      return ExitCodes.ok;
+    } on MissingEnvKeyException catch (e) {
+      log.error(e.toString());
+      return ExitCodes.configError;
+    } on PermanentFailure catch (e) {
+      log.error(e.message);
+      return ExitCodes.runtimeError;
+    } finally {
+      llm.close();
+    }
+  }
+
+  /// Moves a finished batch out of the way before a new one overwrites it.
+  ///
+  /// Generating with a new topic, or with --force, replaces scripts.json,
+  /// the metadata and every rendered file. Losing a batch that way is easy
+  /// and irreversible, so the previous one is filed under its own topic
+  /// instead of being destroyed.
+  void _archivePreviousBatch(Logger log, {required String newTopic}) {
+    final decoded = readJsonFile(paths.scriptsFile);
+    if (decoded is! Map) return;
+
+    final oldTopic = decoded['topic']?.toString() ?? 'batch';
+    final videos = Directory(paths.finalDir).existsSync()
+        ? Directory(paths.finalDir)
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.mp4'))
+            .toList()
+        : <File>[];
+
+    // Nothing worth keeping if the previous run never rendered anything.
+    if (videos.isEmpty && oldTopic == newTopic) return;
+
+    final stamp = DateTime.now().toIso8601String().substring(0, 10);
+    final slug = ProjectPaths.safeFileName(oldTopic, maxLength: 60)
+        .toLowerCase()
+        .replaceAll(' ', '-');
+    var target = p.join(paths.archiveDir, '$stamp-$slug');
+    var suffix = 2;
+    while (Directory(target).existsSync()) {
+      target = p.join(paths.archiveDir, '$stamp-$slug-$suffix');
+      suffix++;
+    }
+    Directory(target).createSync(recursive: true);
+
+    // These are *moved*, not copied. Script ids restart at 1 in every batch,
+    // so a leftover file makes the next batch's #1 collide with the last
+    // one's: metadata would resume as "already written", and published.json
+    // would mark a brand-new video as already uploaded and silently skip it.
+    const metadataFiles = [
+      'scripts.json',
+      'youtube.json',
+      'approvals.json',
+      'published.json',
+      'ideas_selected.json',
+    ];
+    for (final name in metadataFiles) {
+      final file = File(p.join(paths.metadataDir, name));
+      if (file.existsSync()) file.renameSync(p.join(target, name));
+    }
+    for (final name in ['ideas_raw.json', 'scripts.json']) {
+      final file = File(p.join(paths.stateDir, name));
+      if (file.existsSync()) file.renameSync(p.join(target, 'state-$name'));
+    }
+    for (final video in videos) {
+      video.renameSync(p.join(target, video.uri.pathSegments.last));
+    }
+    if (Directory(paths.draftsDir).existsSync()) {
+      Directory(paths.draftsDir).renameSync(p.join(target, 'drafts'));
+      Directory(paths.draftsDir).createSync(recursive: true);
+    }
+
+    log.info('Archived the previous batch ("$oldTopic", '
+        '${videos.length} video(s)) to $target');
+  }
+
+  // --- Stages ---------------------------------------------------------------
+
+  Future<void> _runIdeasStage(
+    AppConfig config,
+    LlmProvider llm,
+    Logger log, {
+    required bool force,
+  }) async {
+    _archivePreviousBatch(log, newTopic: config.topic);
+
+    // Resume only when the checkpoint was produced for the same topic by the
+    // same provider — otherwise a `--provider mock` test run would silently
+    // feed placeholder ideas into a real Claude run.
+    final existing = force
+        ? null
+        : _loadRawIdeas(topic: config.topic, provider: llm.id, log: log);
+
+    List<Idea> rawIdeas;
+    if (existing != null && existing.length >= config.ideas.numberOfIdeas) {
+      log.info('Resuming: found ${existing.length} ideas in '
+          '${paths.rawIdeasFile}. Use --force to regenerate.');
+      rawIdeas = existing;
+    } else {
+      final started = DateTime.now();
+      final result = await IdeaGenerator(
+        config: config,
+        llm: llm,
+        log: log,
+      ).generate();
+
+      rawIdeas = result.ideas;
+      final elapsed = DateTime.now().difference(started);
+
+      if (rawIdeas.isEmpty) {
+        throw PermanentFailure(
+          'No ideas were generated. Check the log above for the cause.',
+        );
+      }
+
+      writeJsonFile(paths.rawIdeasFile, {
+        'topic': config.topic,
+        'language': config.language,
+        'provider': llm.id,
+        'generated_at': DateTime.now().toIso8601String(),
+        'count': rawIdeas.length,
+        'ideas': rawIdeas.map((idea) => idea.toJson()).toList(),
+      });
+
+      log.info('Generated ${rawIdeas.length} ideas in '
+          '${elapsed.inSeconds}s '
+          '(${result.failedBatches} failed batch(es), usage: ${result.usage})');
+    }
+
+    final selection = IdeaSelector(config.ideas).select(rawIdeas);
+
+    writeJsonFile(paths.selectedIdeasFile, {
+      'topic': config.topic,
+      'language': config.language,
+      'provider': llm.id,
+      'selected_at': DateTime.now().toIso8601String(),
+      'considered': rawIdeas.length,
+      'duplicates_removed': selection.duplicatesRemoved,
+      'count': selection.selected.length,
+      'ideas': selection.selected.map((idea) => idea.toJson()).toList(),
+    });
+
+    log.info('Removed ${selection.duplicatesRemoved} near-duplicate idea(s).');
+    log.say('');
+    log.say('Top ${selection.selected.length} ideas:');
+    for (final idea in selection.selected) {
+      log.say('  ${idea.id.toString().padLeft(2)}. '
+          '[${idea.finalScore.toStringAsFixed(1)}] ${idea.title}');
+      log.say('      hook: "${idea.hook}"');
+    }
+    log.say('');
+    log.say('Saved:');
+    log.say('  all ideas  -> ${paths.rawIdeasFile}');
+    log.say('  selected   -> ${paths.selectedIdeasFile}');
+  }
+
+  List<Idea>? _loadRawIdeas({
+    required String topic,
+    required String provider,
+    required Logger log,
+  }) {
+    final decoded = readJsonFile(paths.rawIdeasFile);
+    if (decoded is! Map) return null;
+
+    if (decoded['topic'] != topic) {
+      log.info('Saved ideas are for a different topic '
+          '("${decoded["topic"]}") — regenerating.');
+      return null;
+    }
+    if (decoded['provider'] != provider) {
+      log.info('Saved ideas came from provider "${decoded["provider"]}", '
+          'now using "$provider" — regenerating.');
+      return null;
+    }
+
+    final list = decoded['ideas'];
+    if (list is! List || list.isEmpty) return null;
+
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(Idea.fromJson)
+        .toList();
+  }
+
+  Future<void> _runScriptsStage(
+    AppConfig config,
+    LlmProvider llm,
+    Logger log, {
+    required bool force,
+  }) async {
+    final ideas = _loadSelectedIdeas();
+    if (ideas == null || ideas.isEmpty) {
+      throw PermanentFailure(
+        'No selected ideas found. Run the ideas stage first: '
+        'dart run :shorts_factory --generate-ideas',
+      );
+    }
+
+    // Same guard as the ideas stage: a mock test run must not feed
+    // placeholder scripts into a real one.
+    final existing = force
+        ? <int, Script>{}
+        : _loadScripts(topic: config.topic, provider: llm.id, log: log);
+
+    final missing =
+        ideas.where((idea) => !existing.containsKey(idea.id)).toList();
+
+    if (missing.isEmpty) {
+      log.info('Resuming: all ${existing.length} scripts already generated. '
+          'Use --force to regenerate.');
+    } else {
+      if (existing.isNotEmpty) {
+        log.info('Resuming: ${existing.length} script(s) already done, '
+            '${missing.length} to generate.');
+      }
+
+      final result = await ScriptGenerator(
+        config: config,
+        llm: llm,
+        log: log,
+      ).generate(missing);
+
+      for (final script in result.scripts) {
+        existing[script.ideaId] = script;
+      }
+
+      log.info('Generated ${result.scripts.length} script(s), '
+          'skipped ${result.skipped.length} (usage: ${result.usage})');
+
+      _writeScripts(
+        config: config,
+        llm: llm,
+        scripts: existing,
+        skipped: result.skipped,
+      );
+    }
+
+    log.say('');
+    log.say('Scripts:');
+    for (final script in existing.values) {
+      log.say('  ${script.id.toString().padLeft(2)}. ${script.title}');
+      log.say('      ${script.scenes.length} scenes, '
+          '~${script.estimatedSeconds.toStringAsFixed(1)}s');
+    }
+    log.say('');
+    log.say('Saved:');
+    log.say('  scripts -> ${paths.scriptsFile}');
+  }
+
+  Future<void> _runMetadataStage(
+    AppConfig config,
+    LlmProvider llm,
+    Logger log,
+  ) async {
+    final scripts = _loadScriptsForRender();
+    if (scripts.isEmpty) {
+      throw PermanentFailure(
+        'No scripts found. Run the script stage first: '
+        'dart run :shorts_factory --generate-scripts',
+      );
+    }
+
+    // Resume, like the ideas and scripts stages: an outage that took out two
+    // of ten videos must not cost a full regeneration of the other eight.
+    // Belt and braces against the collision above: an entry for a script
+    // that is not in this batch is left over from an older one.
+    final ids = scripts.map((s) => s.id).toSet();
+    final existing = _loadExistingMetadata()
+      ..removeWhere((id, _) => !ids.contains(id));
+
+    final missing =
+        scripts.where((s) => !existing.containsKey(s.id)).toList();
+
+    if (missing.isEmpty) {
+      log.info('Resuming: all ${existing.length} videos already have '
+          'metadata. Delete ${paths.youtubeMetadataFile} to redo them.');
+    } else if (existing.isNotEmpty) {
+      log.info('Resuming: ${existing.length} done, '
+          '${missing.length} still to write.');
+    }
+
+    final result = await MetadataGenerator(
+      config: config,
+      llm: llm,
+      log: log,
+    ).generate(missing);
+
+    for (final entry in result.metadata) {
+      existing[entry.scriptId] = entry;
+    }
+
+    // An outage must not replace good metadata with an empty file.
+    if (existing.isEmpty) {
+      throw PermanentFailure(
+        'No metadata was generated — every request failed. Nothing was '
+        'written; rerun with --generate-metadata once the API recovers.',
+      );
+    }
+
+    // The topic of record is the one the scripts were written for — a later
+    // run without the same --topic override must not relabel them.
+    final scriptsFile = readJsonFile(paths.scriptsFile);
+    final topic = scriptsFile is Map
+        ? scriptsFile['topic']?.toString() ?? config.topic
+        : config.topic;
+
+    final ordered = existing.values.toList()
+      ..sort((a, b) => a.scriptId.compareTo(b.scriptId));
+
+    writeJsonFile(paths.youtubeMetadataFile, {
+      'topic': topic,
+      'audience': config.audience,
+      'generated_at': DateTime.now().toIso8601String(),
+      'count': ordered.length,
+      'videos': ordered.map((m) => m.toJson()).toList(),
+    });
+
+    log.info('Wrote metadata for ${ordered.length} video(s), '
+        '${result.metadata.length} new (usage: ${result.usage})');
+    if (ordered.length < scripts.length) {
+      log.warn('${scripts.length - ordered.length} video(s) still without '
+          'metadata — rerun --generate-metadata to fill them.');
+    }
+    log.say('');
+    for (final entry in ordered) {
+      log.say('  #${entry.scriptId}  ${entry.title}');
+    }
+    log.say('');
+    log.say('Saved:');
+    log.say('  metadata -> ${paths.youtubeMetadataFile}');
+    _writeUploadSheet(log);
+  }
+
+  /// Records videos put up through the website, so the API never duplicates
+  /// them.
+  void _markPublishedByHand(String ids, Logger log) {
+    final metadata = _loadExistingMetadata();
+    final published = YoutubeUploader.load(paths.publishedFile);
+
+    final wanted = ids
+        .split(',')
+        .map((id) => int.tryParse(id.trim()))
+        .whereType<int>()
+        .toList();
+
+    if (wanted.isEmpty) {
+      throw PermanentFailure('Give ids like: --mark-published 7,8,9');
+    }
+
+    final results = Map<int, PublishedVideo>.from(published);
+    for (final id in wanted) {
+      final entry = metadata[id];
+      if (entry == null) {
+        log.warn('#$id is not in this batch, skipping.');
+        continue;
+      }
+      final record = PublishedVideo(
+        scriptId: id,
+        videoId: '',
+        title: entry.title,
+        privacyStatus: 'unknown',
+        uploadedAt: DateTime.now(),
+        manual: true,
+      );
+      results[id] = record;
+      YoutubeUploader.appendHistory(paths.uploadHistoryFile, record);
+      log.info('#$id marked as uploaded by hand: ${entry.title}');
+    }
+
+    _writePublished(results);
+    log.say('');
+    log.say('Saved: ${paths.publishedFile}');
+    _writeUploadSheet(log);
+  }
+
+  /// Uploads what the review approved, and nothing else.
+  Future<void> _runPublishStage(
+    Env env,
+    Logger log, {
+    String? videoDir,
+    required String privacy,
+  }) async {
+    final metadata = _loadExistingMetadata();
+    final approvals = ReviewSession.load(paths.approvalsFile);
+    final published = YoutubeUploader.load(paths.publishedFile);
+
+    if (approvals.isEmpty) {
+      throw PermanentFailure(
+        'Nothing has been approved yet. Run --review first.',
+      );
+    }
+
+    final queue = approvals.values
+        .where((a) => a.approved)
+        .where((a) => !published.containsKey(a.scriptId))
+        .map((a) => metadata[a.scriptId])
+        .whereType<YoutubeMetadata>()
+        .toList()
+      ..sort((a, b) => a.scriptId.compareTo(b.scriptId));
+
+    if (queue.isEmpty) {
+      log.info('Everything approved has already been uploaded.');
+      return;
+    }
+
+    // The daily allowance is spent 1600 units at a time; stopping here beats
+    // discovering the ceiling with half a batch online.
+    final alreadyToday = YoutubeUploader.uploadedToday(
+      YoutubeUploader.loadHistory(paths.uploadHistoryFile),
+    );
+    final room = YoutubeUploader.dailyUploadLimit - alreadyToday;
+    if (room <= 0) {
+      throw PermanentFailure(
+        'Already uploaded $alreadyToday video(s) since the quota reset, which '
+        'is all the API allows before the next one (midnight Pacific). The rest go up by hand — the list is in '
+        'output/upload_sheet.md — and then: '
+        'dart run :shorts_factory --mark-published <ids>',
+      );
+    }
+
+    final todo = queue.take(room).toList();
+    final leftovers = queue.skip(room).toList();
+
+    final auth = YoutubeAuth(
+      clientId: env['GOOGLE_CLIENT_ID'] ?? '',
+      clientSecret: env['GOOGLE_CLIENT_SECRET'] ?? '',
+      tokenFile: paths.youtubeTokenFile,
+      log: log,
+    );
+    final uploader = YoutubeUploader(
+      auth: auth,
+      log: log,
+      privacyStatus: privacy,
+    );
+
+    final results = Map<int, PublishedVideo>.from(published);
+    try {
+      for (var i = 0; i < todo.length; i++) {
+        final entry = todo[i];
+        final path = _findVideo(entry.scriptId, entry.title, videoDir);
+        if (path == null) {
+          log.warn('#${entry.scriptId}: file not found, skipping.');
+          continue;
+        }
+
+        log.info('[${i + 1}/${todo.length}] uploading "${entry.title}"');
+        try {
+          final video = await withRetry(
+            () => uploader.upload(metadata: entry, videoPath: path),
+            maxAttempts: 3,
+            log: log,
+            label: 'upload of #${entry.scriptId}',
+          );
+          results[video.scriptId] = video;
+          YoutubeUploader.appendHistory(paths.uploadHistoryFile, video);
+          log.info('  -> ${video.url}  (${video.privacyStatus})');
+
+          // Save after each one: an interrupted batch must not re-upload
+          // what already went up.
+          _writePublished(results);
+        } on PermanentFailure catch (e) {
+          log.error('#${entry.scriptId} failed: ${e.message}');
+          if (e.message.contains('quota')) break;
+        }
+      }
+    } finally {
+      uploader.close();
+      auth.close();
+    }
+
+    final fresh = results.length - published.length;
+    log.say('');
+    log.say('Uploaded $fresh video(s):');
+    for (final video in results.values.where(
+        (v) => !published.containsKey(v.scriptId))) {
+      log.say('  ${video.url}');
+      log.say('    ${video.title}');
+    }
+    if (leftovers.isNotEmpty) {
+      log.say('');
+      log.say('${leftovers.length} left over — upload these by hand, then '
+          'record them so they are not published twice:');
+      for (final entry in leftovers) {
+        final path = _findVideo(entry.scriptId, entry.title, videoDir);
+        log.say('  #${entry.scriptId}  ${entry.title}');
+        if (path != null) log.say('      $path');
+      }
+      log.say('');
+      log.say('  dart run :shorts_factory --mark-published '
+          '${leftovers.map((e) => e.scriptId).join(",")}');
+    }
+    if (results.values.any((v) => v.privacyStatus == 'private')) {
+      log.say('');
+      log.say('Uploads are private. An API project that has not passed '
+          "Google's audit cannot publish publicly — open each video in "
+          'Studio to change that:');
+      log.say('  https://studio.youtube.com/channel/videos');
+    }
+    log.say('');
+    log.say('Saved: ${paths.publishedFile}');
+  }
+
+  /// Writes a copy-paste sheet for the videos that go up by hand.
+  ///
+  /// The API covers part of a day's output; the rest is uploaded through the
+  /// website, and that means having the title, description and tags somewhere
+  /// other than a JSON file.
+  void _writeUploadSheet(Logger log, {String? videoDir}) {
+    final metadata = _loadExistingMetadata();
+    if (metadata.isEmpty) return;
+
+    final published = YoutubeUploader.load(paths.publishedFile);
+    final ordered = metadata.values.toList()
+      ..sort((a, b) => a.scriptId.compareTo(b.scriptId));
+
+    final sheet = StringBuffer()
+      ..writeln('# Upload sheet')
+      ..writeln()
+      ..writeln('Generated ${DateTime.now().toIso8601String()}')
+      ..writeln();
+
+    for (final entry in ordered) {
+      final done = published[entry.scriptId];
+      final path = _findVideo(entry.scriptId, entry.title, videoDir);
+
+      sheet
+        ..writeln('## ${entry.scriptId}. ${entry.title}')
+        ..writeln();
+      if (done != null) {
+        sheet
+          ..writeln(done.manual
+              ? '_Already uploaded by hand._'
+              : '_Already uploaded: ${done.url}_')
+          ..writeln();
+      }
+      sheet
+        ..writeln('**File:** ${path ?? 'not found'}')
+        ..writeln()
+        ..writeln('**Title**')
+        ..writeln()
+        ..writeln('```')
+        ..writeln(entry.title)
+        ..writeln('```')
+        ..writeln()
+        ..writeln('**Description**')
+        ..writeln()
+        ..writeln('```')
+        ..writeln(entry.descriptionForUpload)
+        ..writeln('```')
+        ..writeln()
+        ..writeln('**Tags:** ${entry.hashtags.join(', ')}')
+        ..writeln()
+        ..writeln('---')
+        ..writeln();
+    }
+
+    final file = File(p.join(paths.outputDir, 'upload_sheet.md'));
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(sheet.toString());
+    log.say('Upload sheet: ${file.path}');
+  }
+
+  void _writePublished(Map<int, PublishedVideo> videos) {
+    final ordered = videos.values.toList()
+      ..sort((a, b) => a.scriptId.compareTo(b.scriptId));
+    writeJsonFile(paths.publishedFile, {
+      'updated_at': DateTime.now().toIso8601String(),
+      'count': ordered.length,
+      'videos': ordered.map((v) => v.toJson()).toList(),
+    });
+  }
+
+  /// Locates a rendered video, allowing for files that were moved out of the
+  /// project after rendering.
+  String? _findVideo(int scriptId, String title, String? videoDir) {
+    final candidates = <String>[
+      if (videoDir != null) ...[
+        '$videoDir/${ProjectPaths.safeFileName(title)}.mp4',
+        '$videoDir/short_$scriptId.mp4',
+      ],
+      paths.videoFileForScript(scriptId, title: title),
+      paths.videoFileForScript(scriptId),
+    ];
+
+    for (final path in candidates) {
+      if (File(path).existsSync()) return path;
+    }
+    return null;
+  }
+
+  /// Step between rendering and publishing: a person watches every video.
+  Future<void> _runReviewStage(
+    Logger log, {
+    required bool force,
+    String? videoDir,
+  }) async {
+    final metadata = _loadExistingMetadata();
+    if (metadata.isEmpty) {
+      throw PermanentFailure(
+        'No metadata found. Run --generate-metadata first.',
+      );
+    }
+
+    final ffmpeg = await Ffmpeg.resolve();
+    final items = <ReviewItem>[];
+
+    for (final entry in metadata.values) {
+      final path = _findVideo(entry.scriptId, entry.title, videoDir);
+      if (path == null) {
+        log.warn('#${entry.scriptId}: no rendered file, skipping review.');
+        continue;
+      }
+      items.add(ReviewItem(
+        scriptId: entry.scriptId,
+        title: entry.title,
+        description: entry.descriptionForUpload,
+        videoPath: path,
+        seconds: await ffmpeg.probeDuration(path),
+      ));
+    }
+
+    if (items.isEmpty) {
+      throw PermanentFailure(
+        'Nothing rendered to review in '
+        '${videoDir ?? paths.finalDir}. If the files were moved, point at '
+        'them with --videos <folder>.',
+      );
+    }
+    items.sort((a, b) => a.scriptId.compareTo(b.scriptId));
+
+    final existing =
+        force ? <int, Approval>{} : ReviewSession.load(paths.approvalsFile);
+    final decisions =
+        await ReviewSession(log: log).run(items, existing: existing);
+
+    final ordered = decisions.values.toList()
+      ..sort((a, b) => a.scriptId.compareTo(b.scriptId));
+    final approved = ordered.where((d) => d.approved).length;
+
+    writeJsonFile(paths.approvalsFile, {
+      'reviewed_at': DateTime.now().toIso8601String(),
+      'approved': approved,
+      'rejected': ordered.length - approved,
+      'decisions': ordered.map((d) => d.toJson()).toList(),
+    });
+
+    log.say('');
+    log.say('Approved $approved of ${items.length}:');
+    for (final decision in ordered) {
+      final mark = decision.approved ? 'ok  ' : 'no  ';
+      final title = metadata[decision.scriptId]?.title ?? '';
+      final note = decision.note == null ? '' : '  — ${decision.note}';
+      log.say('  $mark#${decision.scriptId}  $title$note');
+    }
+    log.say('');
+    log.say('Saved: ${paths.approvalsFile}');
+  }
+
+  /// Metadata already written, keyed by script id.
+  Map<int, YoutubeMetadata> _loadExistingMetadata() {
+    final decoded = readJsonFile(paths.youtubeMetadataFile);
+    if (decoded is! Map) return {};
+
+    final list = decoded['videos'];
+    if (list is! List) return {};
+
+    final byId = <int, YoutubeMetadata>{};
+    for (final node in list.whereType<Map<String, dynamic>>()) {
+      final entry = YoutubeMetadata.fromJson(node);
+      // A previously flawed entry is worth another attempt.
+      if (entry.validate().isEmpty) byId[entry.scriptId] = entry;
+    }
+    return byId;
+  }
+
+  /// Prototype stage: script -> voice -> footage -> MP4.
+  ///
+  /// Deliberately not part of the default run yet — it has no tests and the
+  /// voice is macOS `say`, which is only good enough to prove the pipeline.
+  Future<void> _runVideoStage(
+    AppConfig config,
+    Env env,
+    Logger log, {
+    String? scriptId,
+    String? voiceProvider,
+    bool renderAll = false,
+  }) async {
+    final scripts = _loadScriptsForRender();
+    if (scripts.isEmpty) {
+      throw PermanentFailure(
+        'No scripts found. Run the script stage first: '
+        'dart run :shorts_factory --generate-scripts',
+      );
+    }
+
+    final List<Script> queue;
+    if (renderAll) {
+      queue = scripts;
+    } else if (scriptId == null) {
+      queue = [scripts.first];
+    } else {
+      final wanted = int.tryParse(scriptId);
+      final match = scripts.where((s) => s.id == wanted);
+      if (wanted == null || match.isEmpty) {
+        throw PermanentFailure(
+          '--script must be one of: ${scripts.map((s) => s.id).join(", ")}',
+        );
+      }
+      queue = [match.first];
+    }
+
+    log.say('');
+    log.say(queue.length == 1
+        ? '  Rendering short #${queue.first.id}: ${queue.first.title}'
+        : '  Rendering ${queue.length} shorts');
+
+    final ffmpeg = await Ffmpeg.resolve();
+    final tts = createTtsProvider(
+      config: voiceProvider == null
+          ? config
+          : config.copyWith(voiceProvider: voiceProvider),
+      env: env,
+      ffmpeg: ffmpeg,
+      paths: paths,
+    );
+    await tts.ensureReady();
+
+    log.say('  voice  : ${tts.displayName}'
+        '  [${tts.isPaid ? "PAID" : "FREE"}]');
+    log.say('  ffmpeg : ${ffmpeg.describe}');
+
+    final pexels = PexelsClient(
+      apiKey: env.require(
+        'PEXELS_API_KEY',
+        hint: 'get a free key at https://www.pexels.com/api/',
+      ),
+    );
+
+    // Only built when footage selection needs it — rendering otherwise runs
+    // with no API key at all.
+    LlmProvider? llm;
+    LlmClipSelector? selector;
+    if (config.footage.llmSelection) {
+      llm = createLlmProvider(config, env);
+      await llm.ensureReady();
+      selector = LlmClipSelector(
+        llm: llm,
+        log: log,
+        maxTokens: 1000,
+        shortlistSize: config.footage.shortlistSize,
+      );
+      log.say('  footage: model-picked from '
+          '${config.footage.clipsPerQuery} candidates per query');
+    } else {
+      log.say('  footage: word-overlap match (no model)');
+    }
+    log.say('');
+
+    final started = DateTime.now();
+    final rendered = <String>[];
+    final failed = <int, String>{};
+
+    try {
+      final builder = ShortBuilder(
+        paths: paths,
+        pexels: pexels,
+        tts: tts,
+        ffmpeg: ffmpeg,
+        log: log,
+        render: config.render,
+        selector: selector,
+      );
+
+      // Titles come from the metadata stage, so a rendered file is named the
+      // way it will be published.
+      final titles = _loadExistingMetadata()
+          .map((id, entry) => MapEntry(id, entry.title));
+
+      for (var i = 0; i < queue.length; i++) {
+        final script = queue[i];
+        if (queue.length > 1) {
+          log.say('');
+          log.info('[${i + 1}/${queue.length}] #${script.id} '
+              '${script.title}');
+        }
+        try {
+          rendered.add(await builder.build(
+            script,
+            publishTitle: titles[script.id],
+          ));
+        } on PermanentFailure catch (e) {
+          // One bad script must not cost the whole batch.
+          failed[script.id] = e.message;
+          log.error('#${script.id} failed: ${e.message}');
+        }
+      }
+
+      final elapsed = DateTime.now().difference(started);
+      log.say('');
+      log.say('Rendered ${rendered.length}/${queue.length} '
+          'in ${elapsed.inSeconds}s:');
+      for (final path in rendered) {
+        log.say('  $path');
+      }
+      for (final entry in failed.entries) {
+        log.say('  #${entry.key} FAILED — ${entry.value}');
+      }
+      if (selector != null) {
+        log.say('  footage choices cost: ${selector.usage}');
+      }
+      log.say('');
+      log.say('Footage: Pexels (free tier — attribution required '
+          'when you publish).');
+    } finally {
+      pexels.close();
+      tts.close();
+      llm?.close();
+    }
+  }
+
+  List<Script> _loadScriptsForRender() {
+    final decoded = readJsonFile(paths.scriptsFile);
+    if (decoded is! Map) return const [];
+
+    final list = decoded['scripts'];
+    if (list is! List) return const [];
+
+    return list.whereType<Map<String, dynamic>>().map(Script.fromJson).toList();
+  }
+
+  List<Idea>? _loadSelectedIdeas() {
+    final decoded = readJsonFile(paths.selectedIdeasFile);
+    if (decoded is! Map) return null;
+
+    final list = decoded['ideas'];
+    if (list is! List) return null;
+
+    return list.whereType<Map<String, dynamic>>().map(Idea.fromJson).toList();
+  }
+
+  Map<int, Script> _loadScripts({
+    required String topic,
+    required String provider,
+    required Logger log,
+  }) {
+    final decoded = readJsonFile(paths.rawScriptsFile);
+    if (decoded is! Map) return {};
+
+    if (decoded['topic'] != topic || decoded['provider'] != provider) {
+      log.info('Saved scripts came from a different topic or provider — '
+          'regenerating.');
+      return {};
+    }
+
+    final list = decoded['scripts'];
+    if (list is! List) return {};
+
+    final scripts = <int, Script>{};
+    for (final node in list.whereType<Map<String, dynamic>>()) {
+      final script = Script.fromJson(node);
+      scripts[script.ideaId] = script;
+    }
+    return scripts;
+  }
+
+  void _writeScripts({
+    required AppConfig config,
+    required LlmProvider llm,
+    required Map<int, Script> scripts,
+    required List<SkippedIdea> skipped,
+  }) {
+    // Renumber so ids stay contiguous no matter which ideas were skipped.
+    final ordered = scripts.values.toList()
+      ..sort((a, b) => a.ideaId.compareTo(b.ideaId));
+    final renumbered = <Script>[];
+    for (var i = 0; i < ordered.length; i++) {
+      renumbered.add(ordered[i].copyWith(id: i + 1));
+    }
+
+    final payload = {
+      'topic': config.topic,
+      'language': config.language,
+      'provider': llm.id,
+      'generated_at': DateTime.now().toIso8601String(),
+      'count': renumbered.length,
+      'scripts': renumbered.map((script) => script.toJson()).toList(),
+      'skipped': skipped.map((entry) => entry.toJson()).toList(),
+    };
+
+    writeJsonFile(paths.rawScriptsFile, payload);
+    writeJsonFile(paths.scriptsFile, payload);
+  }
+
+  // --- Output ---------------------------------------------------------------
+
+  void _printBanner(AppConfig config, LlmProvider llm, Logger log) {
+    final costLabel = llm.isPaid ? 'PAID' : 'FREE';
+    log.say('');
+    log.say('  Shorts Factory');
+    log.say('  topic    : ${config.topic}');
+    log.say('  language : ${config.language}');
+    log.say('  model    : ${llm.displayName}  [$costLabel]');
+    log.say('  ideas    : ${config.ideas.numberOfIdeas} -> '
+        'best ${config.ideas.numberOfSelectedIdeas}');
+    log.say('');
+  }
+
+  void _printStatus(AppConfig config, Logger log) {
+    final raw = readJsonFile(paths.rawIdeasFile);
+    final selected = readJsonFile(paths.selectedIdeasFile);
+    final scripts = readJsonFile(paths.scriptsFile);
+
+    log.say('');
+    log.say('  Shorts Factory — status');
+    log.say('  topic: ${config.topic}');
+    log.say('');
+    log.say('  [${raw == null ? " " : "x"}] ideas generated'
+        '${raw is Map ? "  (${raw["count"]} ideas)" : ""}');
+    log.say('  [${selected == null ? " " : "x"}] ideas selected'
+        '${selected is Map ? "  (${selected["count"]} ideas)" : ""}');
+    final skippedCount =
+        scripts is Map ? (scripts['skipped'] as List?)?.length ?? 0 : 0;
+    log.say('  [${scripts == null ? " " : "x"}] scripts generated'
+        '${scripts is Map ? "  (${scripts["count"]} scripts, "
+            "$skippedCount skipped)" : ""}');
+    log.say('  [ ] footage downloaded     (not implemented)');
+    log.say('  [ ] voice-over generated   (not implemented)');
+    log.say('  [ ] videos rendered        (not implemented)');
+    log.say('');
+  }
+
+  // --- Arguments ------------------------------------------------------------
+
+  static ArgParser _buildParser() {
+    return ArgParser()
+      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.')
+      ..addFlag('verbose', abbr: 'v', negatable: false, help: 'Debug logging.')
+      ..addFlag(
+        'generate-ideas',
+        negatable: false,
+        help: 'Run only the idea generation stage.',
+      )
+      ..addFlag(
+        'generate-scripts',
+        negatable: false,
+        help: 'Run only the script generation stage.',
+      )
+      ..addFlag(
+        'generate-metadata',
+        negatable: false,
+        help: 'Write YouTube titles, descriptions and hashtags.',
+      )
+      ..addFlag(
+        'upload-sheet',
+        negatable: false,
+        help: 'Write output/upload_sheet.md for uploading by hand.',
+      )
+      ..addOption(
+        'mark-published',
+        help: 'Comma-separated ids you uploaded by hand, so they are not '
+            'uploaded again by --publish.',
+      )
+      ..addFlag(
+        'publish',
+        negatable: false,
+        help: 'Upload approved videos to YouTube.',
+      )
+      ..addOption(
+        'privacy',
+        allowed: ['private', 'unlisted', 'public'],
+        help: 'Privacy of uploaded videos. Unaudited API projects are '
+            'forced to private regardless.',
+      )
+      ..addFlag(
+        'youtube-login',
+        negatable: false,
+        help: 'Authorize this machine to upload to your YouTube channel.',
+      )
+      ..addFlag(
+        'review',
+        negatable: false,
+        help: 'Watch each rendered video and approve or reject it.',
+      )
+      ..addOption(
+        'videos',
+        help: 'Folder holding the rendered files, if they were moved out '
+            'of output/final.',
+      )
+      ..addFlag(
+        'make-video',
+        negatable: false,
+        help: 'Render a finished MP4 from an existing script (prototype).',
+      )
+      ..addOption(
+        'voice',
+        allowed: ['elevenlabs', 'kokoro', 'say'],
+        help: 'Override voice.provider from config.yaml.',
+      )
+      ..addOption(
+        'script',
+        help: 'Which script id to render. Defaults to the first one.',
+      )
+      ..addFlag(
+        'all',
+        negatable: false,
+        help: 'With --make-video, render every script instead of one.',
+      )
+      ..addFlag(
+        'status',
+        negatable: false,
+        help: 'Show which stages have already completed.',
+      )
+      ..addFlag(
+        'force',
+        negatable: false,
+        help: 'Ignore saved results and regenerate from scratch.',
+      )
+      ..addOption('topic', help: 'Override the topic from config.yaml.')
+      ..addOption('count', help: 'Override the number of ideas to generate.')
+      ..addOption(
+        'provider',
+        allowed: ['claude', 'ollama', 'mock'],
+        help: 'Override llm.provider from config.yaml.',
+      );
+  }
+
+  static AppConfig _applyOverrides(AppConfig config, ArgResults args) {
+    final rawCount = args.option('count');
+    int? count;
+    if (rawCount != null) {
+      count = int.tryParse(rawCount);
+      if (count == null || count < 1) {
+        throw ConfigException('--count must be a positive integer.');
+      }
+    }
+
+    return config.copyWith(
+      topic: args.option('topic'),
+      numberOfIdeas: count,
+      llmProvider: args.option('provider'),
+    );
+  }
+
+  static String _usage(ArgParser parser) => '''
+Shorts Factory — automated YouTube Shorts generator.
+
+Usage:
+  dart run                                  Run the pipeline (resumes if possible)
+  dart run -- --generate-ideas              Generate and rank ideas only
+  dart run -- --generate-scripts            Generate scripts from selected ideas
+  dart run -- --status                      Show stage progress
+  dart run -- --topic "Amazing space facts" Override the topic
+  dart run -- --count 20 --provider mock    Small offline test run
+
+Options:
+${parser.usage}
+
+Configuration lives in config/config.yaml; API keys in .env.
+''';
+}

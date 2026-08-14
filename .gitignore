@@ -1,0 +1,18 @@
+.env
+.dart_tool/
+.packages
+build/
+
+cache/
+logs/
+
+# Everything the pipeline produces: videos, drafts, metadata, upload logs.
+# The archive alone runs to hundreds of megabytes, well past what GitHub
+# accepts, and none of it is source.
+output/
+
+# OAuth refresh token — a standing key to the YouTube channel
+.youtube-token.json
+tool/kokoro-env/
+.DS_Store
+.claude/settings.local.json

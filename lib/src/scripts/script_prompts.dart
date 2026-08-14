@@ -1,0 +1,139 @@
+import '../config/app_config.dart';
+import '../models/idea.dart';
+import '../models/script.dart';
+
+/// Prompt and schema construction for the script stage. Nothing here is
+/// topic-specific: the topic and the idea arrive as data.
+class ScriptPrompts {
+  const ScriptPrompts._();
+
+  static String system({
+    required String language,
+    required int durationSeconds,
+    required String audience,
+  }) =>
+      '''
+You write narration for faceless short-form videos assembled from stock
+footage, and you plan the visuals for each line as you write it.
+
+Structure every script as:
+  HOOK       — one sentence that opens a curiosity gap immediately
+  INFORMATION — the substance, in plain language
+  PAYOFF     — the surprise the hook promised
+  CTA        — optional, only if it genuinely fits
+
+The first two seconds decide whether the video is watched. The hook must
+work on someone who has no idea what the video is about and no reason to
+care yet.
+
+Rules:
+- Target roughly $durationSeconds seconds when read aloud at a natural pace.
+- Write for the ear, not the page: short sentences, no subordinate clauses
+  stacked on top of each other, no words a narrator would stumble over.
+- Do not invent statistics, records, dates or studies.
+- Split the narration into visual scenes. Each scene's "text" field must be
+  an exact, verbatim fragment of the narration — copy the words, do not
+  reword them. Concatenating every scene's text in order must reproduce the
+  narration exactly.
+- For each scene, describe what should be on screen and give search queries
+  that a stock footage library would actually match. Short, concrete, visual:
+  "welder sparks close up" works; "the feeling of progress" does not.
+- Write the narration in $language, for $audience. Use their spelling, idiom
+  and units of measurement, and reach for comparisons they can picture from
+  their own surroundings rather than generic ones.''';
+
+  static String forIdea({
+    required Idea idea,
+    required String topic,
+    required int durationSeconds,
+    required ScriptsConfig scripts,
+  }) {
+    final buffer = StringBuffer()
+      ..writeln('Topic: $topic')
+      ..writeln()
+      ..writeln('Idea to turn into a script:')
+      ..writeln('  title:   ${idea.title}')
+      ..writeln('  hook:    ${idea.hook}')
+      ..writeln('  concept: ${idea.concept}')
+      ..writeln()
+      ..writeln('Write the narration for a $durationSeconds second video, '
+          'then split it into between ${scripts.minScenes} and '
+          '${scripts.maxScenes} visual scenes.')
+      ..writeln()
+      ..writeln('Each scene needs:')
+      ..writeln('- text: the exact fragment of the narration it covers')
+      ..writeln('- description: what is on screen')
+      ..writeln('- footage_type: one of ${Scene.footageTypes.join(", ")}')
+      ..writeln('- search_queries: between ${scripts.minQueriesPerScene} and '
+          '${scripts.maxQueriesPerScene} stock search phrases, '
+          'at most 8 words each')
+      ..writeln()
+      ..writeln('The narration must not begin with any of these phrases:');
+
+    for (final banned in scripts.bannedOpeners) {
+      buffer.writeln('- "$banned"');
+    }
+
+    return buffer.toString();
+  }
+
+  /// Rebuilds the request with the validator's complaints attached, so the
+  /// retry fixes the specific defects instead of rolling the dice again.
+  static String correction({
+    required String previousPrompt,
+    required List<String> problems,
+  }) {
+    final buffer = StringBuffer(previousPrompt)
+      ..writeln()
+      ..writeln('Your previous attempt was rejected for these reasons:');
+
+    for (final problem in problems) {
+      buffer.writeln('- $problem');
+    }
+
+    buffer
+      ..writeln()
+      ..writeln('Write the script again, fixing every point above. '
+          'Pay particular attention to copying narration fragments into '
+          'scene text verbatim.');
+
+    return buffer.toString();
+  }
+
+  /// Response schema. Restricted to the keywords the API accepts: no
+  /// `minItems`/`maxItems`/length constraints — those rules are enforced by
+  /// ScriptValidator.
+  static Map<String, dynamic> schema() => {
+        'type': 'object',
+        'properties': {
+          'narration': {'type': 'string'},
+          'scenes': {
+            'type': 'array',
+            'items': {
+              'type': 'object',
+              'properties': {
+                'text': {'type': 'string'},
+                'description': {'type': 'string'},
+                'footage_type': {
+                  'type': 'string',
+                  'enum': Scene.footageTypes,
+                },
+                'search_queries': {
+                  'type': 'array',
+                  'items': {'type': 'string'},
+                },
+              },
+              'required': [
+                'text',
+                'description',
+                'footage_type',
+                'search_queries',
+              ],
+              'additionalProperties': false,
+            },
+          },
+        },
+        'required': ['narration', 'scenes'],
+        'additionalProperties': false,
+      };
+}

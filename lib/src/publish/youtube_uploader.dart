@@ -1,0 +1,328 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+
+import '../core/logger.dart';
+import '../core/retry.dart';
+import '../models/youtube_metadata.dart';
+import 'youtube_auth.dart';
+
+/// One video that made it onto the channel.
+class PublishedVideo {
+  PublishedVideo({
+    required this.scriptId,
+    required this.videoId,
+    required this.title,
+    required this.privacyStatus,
+    required this.uploadedAt,
+    this.manual = false,
+  });
+
+  final int scriptId;
+  final String videoId;
+  final String title;
+  final String privacyStatus;
+  final DateTime uploadedAt;
+
+  /// Uploaded by hand through the website rather than the API. Recorded so a
+  /// later run does not publish it a second time — and excluded from the
+  /// daily count, because a manual upload spends no API quota.
+  final bool manual;
+
+  String get url => videoId.isEmpty
+      ? 'uploaded by hand'
+      : 'https://youtube.com/watch?v=$videoId';
+  String get studioUrl => 'https://studio.youtube.com/video/$videoId/edit';
+
+  Map<String, dynamic> toJson() => {
+        'script_id': scriptId,
+        'video_id': videoId,
+        'title': title,
+        'privacy_status': privacyStatus,
+        'uploaded_at': uploadedAt.toIso8601String(),
+        'manual': manual,
+        'url': url,
+      };
+
+  static PublishedVideo fromJson(Map<String, dynamic> json) => PublishedVideo(
+        scriptId: (json['script_id'] as num?)?.toInt() ?? 0,
+        videoId: json['video_id']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        privacyStatus: json['privacy_status']?.toString() ?? 'private',
+        uploadedAt:
+            DateTime.tryParse(json['uploaded_at']?.toString() ?? '') ??
+                DateTime.now(),
+        manual: json['manual'] == true,
+      );
+}
+
+/// Uploads finished videos to YouTube.
+///
+/// The API charges 1600 quota units per upload against a default daily
+/// allowance of 10,000, so six videos a day is the ceiling until Google
+/// grants more. That limit is enforced here rather than discovered halfway
+/// through a batch, when half the videos would already be up.
+class YoutubeUploader {
+  YoutubeUploader({
+    required this.auth,
+    required this.log,
+    this.privacyStatus = 'private',
+    this.categoryId = '27',
+    http.Client? httpClient,
+  }) : _http = httpClient ?? http.Client();
+
+  final YoutubeAuth auth;
+  final Logger log;
+
+  /// `private`, `unlisted` or `public`. An API project that has not passed
+  /// Google's audit has every upload forced to private regardless.
+  final String privacyStatus;
+
+  /// YouTube category. 27 is Education, 24 Entertainment, 22 People & Blogs.
+  final String categoryId;
+
+  final http.Client _http;
+
+  /// One upload costs 1600 of the 10,000 daily units.
+  static const dailyUploadLimit = 6;
+
+  static const _uploadEndpoint =
+      'https://www.googleapis.com/upload/youtube/v3/videos';
+
+  /// Uploads [videoPath] and returns the created video.
+  Future<PublishedVideo> upload({
+    required YoutubeMetadata metadata,
+    required String videoPath,
+  }) async {
+    final file = File(videoPath);
+    if (!file.existsSync()) {
+      throw PermanentFailure('Missing video file: $videoPath');
+    }
+
+    final token = await auth.accessToken();
+    final bytes = file.lengthSync();
+
+    // Step one: describe the video and get a URL to send the bytes to.
+    final start = await _http.post(
+      Uri.parse('$_uploadEndpoint?uploadType=resumable&part=snippet,status'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json; charset=UTF-8',
+        'X-Upload-Content-Length': '$bytes',
+        'X-Upload-Content-Type': 'video/mp4',
+      },
+      body: jsonEncode({
+        'snippet': {
+          'title': metadata.title,
+          'description': metadata.descriptionForUpload,
+          'tags': metadata.hashtags,
+          'categoryId': categoryId,
+        },
+        'status': {
+          'privacyStatus': privacyStatus,
+          // Required by law in several markets; the API rejects an upload
+          // that does not state it either way.
+          'selfDeclaredMadeForKids': false,
+        },
+      }),
+    );
+
+    if (start.statusCode == 403 && start.body.contains('quotaExceeded')) {
+      throw PermanentFailure(
+        'YouTube daily quota is spent. The default allowance covers '
+        '$dailyUploadLimit uploads a day; the rest have to wait for the '
+        'reset (midnight Pacific time).',
+      );
+    }
+    if (start.statusCode == 401) {
+      throw PermanentFailure(explain401(start.body));
+    }
+    if (start.statusCode >= 500) {
+      throw TransientFailure('YouTube returned ${start.statusCode}.');
+    }
+    if (start.statusCode != 200) {
+      throw PermanentFailure(
+        'YouTube refused the upload (${start.statusCode}): ${start.body}',
+      );
+    }
+
+    final location = start.headers['location'];
+    if (location == null) {
+      throw PermanentFailure('YouTube did not return an upload URL.');
+    }
+
+    // Step two: send the file itself.
+    final put = await _http.put(
+      Uri.parse(location),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'video/mp4',
+        'Content-Length': '$bytes',
+      },
+      body: file.readAsBytesSync(),
+    );
+
+    if (put.statusCode >= 500) {
+      throw TransientFailure('Upload interrupted (${put.statusCode}).');
+    }
+    if (put.statusCode != 200 && put.statusCode != 201) {
+      throw PermanentFailure(
+        'Upload failed (${put.statusCode}): ${put.body}',
+      );
+    }
+
+    final created = jsonDecode(put.body) as Map<String, dynamic>;
+    final status = created['status'] as Map<String, dynamic>?;
+
+    return PublishedVideo(
+      scriptId: metadata.scriptId,
+      videoId: created['id'].toString(),
+      title: metadata.title,
+      // What YouTube actually applied, which may not be what was asked for.
+      privacyStatus: status?['privacyStatus']?.toString() ?? privacyStatus,
+      uploadedAt: DateTime.now(),
+    );
+  }
+
+  /// Turns Google's 401 into something that names the actual problem.
+  ///
+  /// The generic "rejected the token" reading sends people round the
+  /// sign-in loop forever, when the usual cause is an account that simply
+  /// has no channel to upload to.
+  static String explain401(String body) {
+    final reason = _errorReason(body);
+
+    switch (reason) {
+      case 'youtubeSignupRequired':
+        return 'That Google account has no YouTube channel, so there is '
+            'nowhere to upload to. Open youtube.com signed in as that '
+            'account, create a channel, then run --youtube-login again. '
+            'If your channel is a Brand Account, pick it on the channel '
+            'screen during sign-in.';
+      case 'authError':
+      case 'invalidCredentials':
+        return 'YouTube rejected the credentials. Sign in again: '
+            'dart run :shorts_factory --youtube-login';
+      default:
+        return 'YouTube returned 401'
+            '${reason == null ? '' : ' ($reason)'}: $body';
+    }
+  }
+
+  static String? _errorReason(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is! Map) return null;
+      final errors = (decoded['error'] as Map?)?['errors'];
+      if (errors is List && errors.isNotEmpty) {
+        return (errors.first as Map)['reason']?.toString();
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+
+  /// Videos already on the channel, so a rerun never publishes a duplicate.
+  static Map<int, PublishedVideo> load(String path) {
+    final file = File(path);
+    if (!file.existsSync()) return {};
+    try {
+      final decoded = jsonDecode(file.readAsStringSync());
+      if (decoded is! Map) return {};
+      final list = decoded['videos'];
+      if (list is! List) return {};
+      return {
+        for (final node in list.whereType<Map<String, dynamic>>())
+          PublishedVideo.fromJson(node).scriptId:
+              PublishedVideo.fromJson(node),
+      };
+    } on FormatException {
+      return {};
+    }
+  }
+
+  /// Every upload ever made, oldest first.
+  ///
+  /// A list, not a map: script ids restart at 1 in every batch, so keying by
+  /// id would make each new batch overwrite the last one's history.
+  static List<PublishedVideo> loadHistory(String path) {
+    final file = File(path);
+    if (!file.existsSync()) return [];
+    try {
+      final decoded = jsonDecode(file.readAsStringSync());
+      if (decoded is! Map) return [];
+      final list = decoded['uploads'];
+      if (list is! List) return [];
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(PublishedVideo.fromJson)
+          .toList();
+    } on FormatException {
+      return [];
+    }
+  }
+
+  /// Records an upload permanently, so a new batch cannot reset the tally.
+  static void appendHistory(String path, PublishedVideo video) {
+    final all = loadHistory(path)..add(video);
+    final file = File(path);
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(const JsonEncoder.withIndent('  ').convert({
+      'updated_at': DateTime.now().toIso8601String(),
+      'count': all.length,
+      'uploads': all.map((v) => v.toJson()).toList(),
+    }));
+  }
+
+  /// How many API uploads were made since the quota last reset.
+  ///
+  /// Google resets at midnight Pacific, not on a rolling 24-hour window. A
+  /// rolling window is stricter than the real rule: uploads finished at 19:00
+  /// would block the next run until 19:00 the following day, when in fact the
+  /// allowance came back hours earlier.
+  ///
+  /// Videos put up by hand are excluded: they cost no quota, so counting them
+  /// would shrink the automated allowance for no reason.
+  static int uploadedToday(
+    Iterable<PublishedVideo> published, {
+    DateTime? now,
+  }) {
+    final cutoff = quotaResetBefore(now ?? DateTime.now());
+    return published
+        .where((v) => !v.manual && v.uploadedAt.toUtc().isAfter(cutoff))
+        .length;
+  }
+
+  /// The most recent midnight in Pacific time, as UTC.
+  static DateTime quotaResetBefore(DateTime moment) {
+    final utc = moment.toUtc();
+    final offset = Duration(hours: _pacificIsSummer(utc) ? -7 : -8);
+    final pacific = utc.add(offset);
+    final midnight = DateTime.utc(pacific.year, pacific.month, pacific.day);
+    return midnight.subtract(offset);
+  }
+
+  /// US daylight saving: second Sunday of March to first Sunday of November.
+  ///
+  /// Worth getting right rather than pinning one offset — being an hour out
+  /// around the reset either blocks an upload that was allowed or lets one
+  /// through that Google rejects.
+  static bool _pacificIsSummer(DateTime utc) {
+    final year = utc.year;
+    final start = _nthSunday(year, 3, 2).add(const Duration(hours: 10));
+    final end = _nthSunday(year, 11, 1).add(const Duration(hours: 9));
+    return utc.isAfter(start) && utc.isBefore(end);
+  }
+
+  static DateTime _nthSunday(int year, int month, int n) {
+    var day = DateTime.utc(year, month, 1);
+    while (day.weekday != DateTime.sunday) {
+      day = day.add(const Duration(days: 1));
+    }
+    return day.add(Duration(days: 7 * (n - 1)));
+  }
+
+  void close() => _http.close();
+}

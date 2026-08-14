@@ -1,0 +1,121 @@
+/// Everything needed to publish one short, apart from the file itself.
+class YoutubeMetadata {
+  YoutubeMetadata({
+    required this.scriptId,
+    required this.title,
+    required this.description,
+    required this.hashtags,
+  });
+
+  final int scriptId;
+
+  /// YouTube truncates hard in feeds, so this is kept far under the 100
+  /// character limit the API enforces.
+  final String title;
+
+  /// Only the first line or two are visible before "more", so the hook
+  /// belongs at the very top.
+  final String description;
+
+  /// Without the leading '#'.
+  final List<String> hashtags;
+
+  /// YouTube's own limits, checked locally because the response schema
+  /// cannot express lengths.
+  static const maxTitleChars = 100;
+  static const maxDescriptionChars = 5000;
+  static const maxHashtags = 15;
+
+  /// Titles this long already get cut off in the Shorts feed.
+  static const comfortableTitleChars = 70;
+
+  /// Returns human-readable problems; empty means publishable.
+  List<String> validate() {
+    final problems = <String>[];
+
+    if (title.trim().isEmpty) problems.add('title is empty');
+    if (title.length > maxTitleChars) {
+      problems.add('title is ${title.length} characters, over the '
+          '$maxTitleChars YouTube allows');
+    }
+    if (description.trim().isEmpty) problems.add('description is empty');
+    if (description.length > maxDescriptionChars) {
+      problems.add('description is ${description.length} characters, over '
+          'the $maxDescriptionChars YouTube allows');
+    }
+    if (hashtags.length > maxHashtags) {
+      problems.add('${hashtags.length} hashtags, over the $maxHashtags '
+          'YouTube counts');
+    }
+    for (final tag in hashtags) {
+      if (tag.contains(' ')) {
+        problems.add('hashtag "$tag" contains a space');
+      }
+    }
+
+    // A tab or newline inside a single-line field means the model garbled the
+    // text — seen in the wild as "trees \t wo it it ever it touched timber"
+    // where "Before it ever touched" was intended. Pasting that into YouTube
+    // publishes visible nonsense, so it must fail loudly.
+    if (_hasControlCharacters(title)) {
+      problems.add('title contains a control character');
+    }
+    if (_hasControlCharacters(description, allowNewlines: true)) {
+      problems.add('description contains a control character');
+    }
+    final repeated = _repeatedWord(description) ?? _repeatedWord(title);
+    if (repeated != null) {
+      problems.add('"$repeated" is repeated back to back — likely garbled');
+    }
+    return problems;
+  }
+
+  static bool _hasControlCharacters(String text, {bool allowNewlines = false}) {
+    for (final unit in text.codeUnits) {
+      if (unit == 0x0A && allowNewlines) continue;
+      if (unit < 0x20 || unit == 0x7F) return true;
+    }
+    return false;
+  }
+
+  /// Catches "it it" and "the the", which is how truncated generations show up.
+  static String? _repeatedWord(String text) {
+    final match = RegExp(r'\b(\w+)\s+\1\b', caseSensitive: false)
+        .firstMatch(text);
+    return match?.group(1);
+  }
+
+  /// The description as it should be pasted, with hashtags on their own line
+  /// and the stock-footage credit Pexels asks for.
+  String get descriptionForUpload {
+    final buffer = StringBuffer(description.trim());
+    if (hashtags.isNotEmpty) {
+      buffer
+        ..writeln()
+        ..writeln()
+        ..writeln(hashtags.map((t) => '#$t').join(' '));
+    }
+    buffer
+      ..writeln()
+      ..write('Stock footage: Pexels.');
+    return buffer.toString();
+  }
+
+  Map<String, dynamic> toJson() => {
+        'script_id': scriptId,
+        'title': title,
+        'description': description,
+        'hashtags': hashtags,
+        'description_for_upload': descriptionForUpload,
+      };
+
+  static YoutubeMetadata fromJson(Map<String, dynamic> json) => YoutubeMetadata(
+        scriptId: (json['script_id'] as num?)?.toInt() ?? 0,
+        title: json['title']?.toString() ?? '',
+        description: json['description']?.toString() ?? '',
+        hashtags: (json['hashtags'] as List?)
+                ?.map((t) => t.toString())
+                .toList() ??
+            const [],
+      );
+}

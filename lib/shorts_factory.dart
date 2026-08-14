@@ -1,0 +1,30 @@
+/// Public surface of the Shorts Factory library.
+library;
+
+export 'src/cli/runner.dart';
+export 'src/config/app_config.dart';
+export 'src/core/env.dart';
+export 'src/core/logger.dart';
+export 'src/core/paths.dart';
+export 'src/core/retry.dart';
+export 'src/footage/clip_scorer.dart';
+export 'src/footage/clip_selector.dart';
+export 'src/footage/pexels_client.dart';
+export 'src/ideas/idea_generator.dart';
+export 'src/ideas/idea_prompts.dart';
+export 'src/ideas/idea_selector.dart';
+export 'src/llm/llm_factory.dart';
+export 'src/llm/llm_provider.dart';
+export 'src/llm/mock_provider.dart';
+export 'src/models/idea.dart';
+export 'src/models/script.dart';
+export 'src/models/youtube_metadata.dart';
+export 'src/render/ffmpeg.dart';
+export 'src/scripts/script_generator.dart';
+export 'src/scripts/script_prompts.dart';
+export 'src/publish/metadata_generator.dart';
+export 'src/publish/review.dart';
+export 'src/publish/youtube_auth.dart';
+export 'src/publish/youtube_uploader.dart';
+export 'src/scripts/script_validator.dart';
+export 'src/voice/tts_provider.dart';

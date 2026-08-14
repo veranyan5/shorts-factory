@@ -1,0 +1,107 @@
+# Shorts Factory configuration.
+# Change the topic here — never in the source code.
+
+topic: "Interesting facts about tigers"
+language: "English"
+
+# Who the video is for. Ad rates follow the viewer's country, not the
+# creator's, so this is the only lever on RPM the content itself controls.
+# It steers topic angles, idiom, spelling and units — it does not change
+# where the channel is registered, which has no effect on rates at all.
+audience: "viewers in the United States"
+
+ideas:
+  number_of_ideas: 100          # total ideas to generate
+  batch_size: 20                # ideas per API request (keeps responses small + retryable)
+  number_of_selected_ideas: 6   # matches the YouTube API daily upload quota
+  # Weights used to compute the final score. Must sum to 1.0.
+  weights:
+    viral: 0.30
+    curiosity: 0.30
+    shareability: 0.20
+    visual: 0.20
+  # Two ideas are considered duplicates above this title/hook similarity (0.0-1.0).
+  duplicate_threshold: 0.60
+
+video:
+  duration_seconds: 25
+  resolution: "1080x1920"
+  fps: 30
+
+scripts:
+  min_scenes: 3
+  max_scenes: 6
+  min_queries_per_scene: 2
+  max_queries_per_scene: 5
+  words_per_second: 2.6         # narration pace; lower for Russian (~2.0)
+  duration_tolerance: 1.2       # reject if the estimate runs 20%+ over target
+  banned_openers:
+    - "hello everyone"
+    - "did you know"
+    - "today we"
+    - "in this video"
+    - "welcome back"
+
+
+render:
+  motion: true              # slow zoom/pan on each scene
+  transition_seconds: 0.4   # cross-fade between scenes; 0 = hard cuts
+  # Captions sit this many pixels above the bottom of the 1920px frame.
+  # YouTube draws the title and channel name over the lower part of a Short,
+  # so anything under ~400 ends up hidden behind that chrome.
+  subtitle_margin: 440
+  # "word"  -> one word on screen at a time, the style that holds attention
+  # "lines" -> a two-line card whose words fill in as they are spoken
+  subtitle_style: "word"
+  subtitle_font_size: 96   # a single word carries a much bigger size
+
+# Background music. Drop royalty-free tracks into assets/music/ — one is
+# picked per video, ducked under the narration automatically.
+music:
+  enabled: true
+  volume: 0.12
+
+footage:
+  # Let the model pick which stock clip fits the scene. Word overlap alone
+  # cannot tell "weaving textile" from "weaving vines" — same words, wrong
+  # footage. Costs one small LLM call per scene.
+  llm_selection: true
+  clips_per_query: 15    # candidates fetched per search query
+  shortlist_size: 12     # candidates the model chooses between
+
+voice:
+  # "kokoro"     -> neural, runs locally (FREE, offline, no quota at all)
+  # "elevenlabs" -> neural, most human (PAID, needs ELEVENLABS_API_KEY;
+  #                 free tier ~10k characters/month)
+  # "say"        -> macOS built-in (FREE, offline, clearly synthetic)
+  provider: "kokoro"
+  # sarah|laura|alice|matilda|jessica|lily|brian|george|will|chris|daniel
+  elevenlabs_voice: "brian"
+  elevenlabs_model: "eleven_multilingual_v2"
+  # Kokoro voice: a/b = American/British accent, f/m = female/male.
+  # am_michael am_adam am_eric am_liam am_onyx | bm_george bm_lewis bm_daniel
+  # af_bella af_heart af_nicole af_sarah      | bf_emma bf_isabella bf_alice
+  kokoro_voice: "am_adam"
+  kokoro_speed: 1.3
+  # Used only by the "say" provider. Name it explicitly: without this, macOS
+  # picks a voice by system locale and reads English with that accent.
+  say_voice: "Samantha"
+
+llm:
+  # "claude"  -> Anthropic API   (PAID, needs ANTHROPIC_API_KEY)
+  # "ollama"  -> local model     (FREE, needs `brew install ollama`)
+  # "mock"    -> fake data       (FREE, no network — for testing the pipeline)
+  provider: "claude"
+  claude_model: "claude-opus-5"
+  # Cheaper alternatives: "claude-sonnet-5" ($3/$15), "claude-haiku-4-5" ($1/$5 per Mtok).
+  ollama_model: "llama3.1:8b"
+  ollama_host: "http://localhost:11434"
+  max_tokens: 16000
+  effort: "low" # low | medium | high | xhigh | max — controls thinking depth and cost
+
+network:
+  retry_count: 4
+  timeout_seconds: 180
+
+# --- Reserved for later stages (not read yet) ---
+stock_providers: ["pexels", "pixabay"]

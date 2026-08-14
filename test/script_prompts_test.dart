@@ -1,0 +1,118 @@
+import 'package:shorts_factory/shorts_factory.dart';
+import 'package:test/test.dart';
+
+Idea _idea() => Idea(
+      id: 4,
+      title: 'Tigers have striped skin',
+      hook: 'Shave a tiger and the stripes stay.',
+      concept: 'The pattern is in the skin, not only the fur.',
+      viralScore: 80,
+      curiosityScore: 80,
+      shareabilityScore: 70,
+      visualPotential: 90,
+    );
+
+ScriptsConfig _scriptsConfig() => ScriptsConfig(
+      minScenes: 3,
+      maxScenes: 6,
+      minQueriesPerScene: 2,
+      maxQueriesPerScene: 5,
+      wordsPerSecond: 2.6,
+      durationTolerance: 1.2,
+      bannedOpeners: const ['hello everyone', 'did you know'],
+    );
+
+void main() {
+  group('schema', () {
+    test('is a closed object requiring narration and scenes', () {
+      final schema = ScriptPrompts.schema();
+
+      expect(schema['additionalProperties'], isFalse);
+      expect(schema['required'], containsAll(['narration', 'scenes']));
+    });
+
+    test('constrains footage_type with an enum', () {
+      final schema = ScriptPrompts.schema();
+      final properties = schema['properties'] as Map<String, dynamic>;
+      final scenes = properties['scenes'] as Map<String, dynamic>;
+      final item = scenes['items'] as Map<String, dynamic>;
+      final itemProps = item['properties'] as Map<String, dynamic>;
+      final footage = itemProps['footage_type'] as Map<String, dynamic>;
+
+      expect(footage['enum'], Scene.footageTypes);
+      expect(item['additionalProperties'], isFalse);
+    });
+
+    test('uses no unsupported schema keywords', () {
+      // The API rejects length and range constraints; those rules live in
+      // ScriptValidator instead.
+      final encoded = ScriptPrompts.schema().toString();
+      expect(encoded, isNot(contains('minItems')));
+      expect(encoded, isNot(contains('maxItems')));
+      expect(encoded, isNot(contains('minLength')));
+    });
+  });
+
+  group('forIdea', () {
+    test('includes the idea, topic and scene range', () {
+      final prompt = ScriptPrompts.forIdea(
+        idea: _idea(),
+        topic: 'Interesting facts about tigers',
+        durationSeconds: 25,
+        scripts: _scriptsConfig(),
+      );
+
+      expect(prompt, contains('Tigers have striped skin'));
+      expect(prompt, contains('Interesting facts about tigers'));
+      expect(prompt, contains('25'));
+      expect(prompt, contains('3'));
+      expect(prompt, contains('6'));
+    });
+
+    test('lists the banned openers', () {
+      final prompt = ScriptPrompts.forIdea(
+        idea: _idea(),
+        topic: 'T',
+        durationSeconds: 25,
+        scripts: _scriptsConfig(),
+      );
+
+      expect(prompt.toLowerCase(), contains('did you know'));
+    });
+  });
+
+  test('correction restates the original prompt and every problem', () {
+    final correction = ScriptPrompts.correction(
+      previousPrompt: 'ORIGINAL PROMPT BODY',
+      problems: ['scene count is 1, expected between 3 and 6', 'blah blah'],
+    );
+
+    expect(correction, contains('ORIGINAL PROMPT BODY'));
+    expect(correction, contains('scene count is 1'));
+    expect(correction, contains('blah blah'));
+  });
+
+  test('system prompt mentions the required narrative shape', () {
+    final system = ScriptPrompts.system(
+      language: 'English',
+      durationSeconds: 25,
+      audience: 'viewers in the United States',
+    );
+
+    expect(system, contains('HOOK'));
+    expect(system, contains('PAYOFF'));
+    expect(system, contains('English'));
+  });
+
+  test('system prompt names the audience it is writing for', () {
+    // Ad rates follow the viewer's country, so this is the one lever on RPM
+    // that the script itself controls.
+    final system = ScriptPrompts.system(
+      language: 'English',
+      durationSeconds: 25,
+      audience: 'viewers in the United States',
+    );
+
+    expect(system, contains('viewers in the United States'));
+  });
+}

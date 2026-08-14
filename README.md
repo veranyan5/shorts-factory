@@ -1,0 +1,376 @@
+# Shorts Factory
+
+Automated YouTube Shorts factory in Dart. Runs locally on macOS.
+Give it a topic; it produces finished vertical videos and puts them on your
+channel.
+
+---
+
+
+## Uploading more than the API allows
+
+The YouTube API pays 1,600 quota units per upload out of a daily 10,000, so six
+videos a day go up automatically and the rest are uploaded through the website.
+
+`--publish` lists what it could not take and writes `output/upload_sheet.md`
+with the title, description and tags for every video, ready to paste. After
+uploading those by hand, record them:
+
+```
+dart run :shorts_factory --mark-published 7,8,9,10
+```
+
+Without that step the next `--publish` run uploads them a second time and the
+channel ends up with duplicates. Manual uploads spend no quota, so they never
+reduce the automated allowance.
+
+The tally lives in `output/upload_history.json`, outside the batch folder that
+gets archived — Google's counter does not reset when a new batch starts, so
+neither does this one. It resets at midnight Pacific (11:00 Yerevan in summer,
+12:00 in winter), which is when the next six become available.
+
+
+## The flow
+
+Four commands, one batch of six videos:
+
+```bash
+dart run :shorts_factory --youtube-login         #! Login
+dart run :shorts_factory --topic "..." --force   # 1. ideas -> scripts -> metadata
+dart run :shorts_factory --make-video --all      # 2. render six videos
+dart run :shorts_factory --review                # 3. watch each one, approve or reject
+dart run :shorts_factory --publish               # 4. approved ones go to the channel
+```
+
+**Six per batch is not arbitrary.** The YouTube API charges 1,600 quota units
+per upload against a daily allowance of 10,000, so six a day is the ceiling
+until Google grants more. Producing ten would just leave four waiting.
+
+**Step 3 is deliberately manual.** The pipeline can write a confidently wrong
+claim or pick a clip that misses the line, and neither is detectable without a
+person watching. Nothing reaches the channel that you have not seen.
+
+Every step is resumable and writes its result to disk, so an interrupted run
+picks up where it stopped rather than starting over — or paying again.
+
+---
+
+## Setup
+
+Dart 3.6+ is the only hard requirement. If you have Flutter, you have it.
+
+```bash
+cd shorts_factory
+dart pub get
+cp .env.example .env      # then paste your keys
+```
+
+### FFmpeg — use `ffmpeg-full`, not `ffmpeg`
+
+```bash
+brew install ffmpeg-full
+```
+
+Homebrew's default `ffmpeg` bottle is built **without libass**, so it has no
+`subtitles`, `ass` or `drawtext` filter and cannot draw text into a frame —
+captions would ship as a separate track instead of being burned in.
+`ffmpeg-full` has libass and installs from a bottle, no compiling. It is
+keg-only and never reaches `PATH`; the code finds it anyway, preferring the
+capable build and falling back to whatever `PATH` offers.
+
+Whisper is deliberately **not** required — see *Two decisions* below.
+
+### Voice — Kokoro, local and free
+
+```bash
+brew install uv espeak-ng
+uv venv tool/kokoro-env --python 3.12
+VIRTUAL_ENV=tool/kokoro-env uv pip install kokoro soundfile "misaki[en]"
+```
+
+Neural, offline, no quota. The model (~350 MB) downloads on first use. Loading
+it takes several seconds, so the bridge process starts once per run rather
+than once per scene.
+
+macOS ships Python 3.9, which is too old — hence `uv` and its own 3.12.
+
+### YouTube upload
+
+Only needed for step 4.
+
+1. [console.cloud.google.com](https://console.cloud.google.com) → new project
+2. APIs & Services → Library → enable **YouTube Data API v3**
+3. OAuth consent screen → External → add the scope
+   `https://www.googleapis.com/auth/youtube.upload`
+4. **Publish the app** (Publishing status → Publish). In *Testing* status
+   Google issues refresh tokens that expire after **7 days**, so uploads
+   silently stop working every week. Published-but-unverified still shows the
+   "Google hasn't verified this app" warning — click through it — but the
+   tokens last.
+5. Credentials → Create credentials → OAuth client ID → **Desktop app**
+6. Paste the two values into `.env`, then:
+
+```bash
+dart run :shorts_factory --youtube-login
+```
+
+A browser opens, you consent, and the token is stored in
+`.youtube-token.json` — gitignored, because it is a standing key to the
+channel.
+
+> **Uploads land as private.** An API project that has not passed Google's
+> audit has every upload forced to private, whatever the request asks for.
+> Open each video in Studio to change that, or apply for the audit.
+
+---
+
+## Commands
+
+```bash
+dart run                                       # full run from config.yaml
+dart run :shorts_factory --generate-ideas      # ideas only
+dart run :shorts_factory --generate-scripts    # scripts only
+dart run :shorts_factory --generate-metadata   # titles and descriptions only
+dart run :shorts_factory --make-video --all    # render every script
+dart run :shorts_factory --make-video --script 3
+dart run :shorts_factory --review --videos ~/somewhere   # if files were moved
+dart run :shorts_factory --publish --privacy unlisted
+dart run :shorts_factory --status              # what has completed so far
+dart run :shorts_factory --topic "Amazing space facts"
+dart run :shorts_factory --voice say           # free, offline, for iterating
+dart run :shorts_factory --help
+```
+
+Note the package target: `dart run` alone cannot forward flags.
+
+**Free offline check** — exercises ideas, scripts and rendering with no API
+key and no cost:
+
+```bash
+dart run :shorts_factory --provider mock --count 20 --force
+dart run :shorts_factory --make-video --voice say
+```
+
+---
+
+## Two decisions that shape everything
+
+**Scenes are bound to text, not to seconds.** A scene carries the exact
+fragment of narration it covers; concatenating every scene reproduces the
+script verbatim. The validator enforces it and tests cover it. Without that
+invariant nothing downstream can be trusted to line up.
+
+**The voice is synthesized first, and everything is cut against it.** Each
+scene's real duration is measured from its own audio file, so footage can
+never drift out of sync and caption timings are exact. This is why there is no
+speech-recognition stage: we already know what was said and for how long, so
+there is nothing to transcribe.
+
+There is deliberately **no fact-checking stage**. A confidently wrong claim
+reaches the finished video; that is an accepted trade-off, not an oversight —
+and the reason step 3 exists. Scripts are written to disk before any later
+stage reads them, so a checker could be inserted without touching either side.
+
+---
+
+## Output
+
+```
+output/metadata/ideas_selected.json   best ideas after scoring and dedup
+output/metadata/scripts.json          validated scripts + scene plan
+output/metadata/youtube.json          titles, descriptions, hashtags
+output/metadata/approvals.json        what you approved, and why you rejected
+output/metadata/published.json        video ids and links, once uploaded
+output/final/<title>.mp4              finished 1080x1920 video
+output/drafts/script_N/               per-scene voice, segments, subtitles
+output/archive/<date>-<topic>/        previous batches, filed automatically
+cache/footage/pexels_<id>.mp4         downloaded clips, reused across runs
+logs/run-<timestamp>.log              full log of every run
+```
+
+**Videos are named after their title**, because YouTube pre-fills the title
+field from the file name — one less thing to copy when uploading by hand.
+
+**Previous batches are archived, never overwritten.** Generating with a new
+topic or `--force` moves the last batch — videos, metadata, approvals and
+resume checkpoints — into `output/archive/` first.
+
+Each script carries its scene plan:
+
+```json
+{
+  "id": 1,
+  "title": "Living Root Bridges",
+  "narration": "This bridge wasn't built. It was grown. ...",
+  "estimated_seconds": 24.6,
+  "scenes": [
+    {
+      "index": 0,
+      "text": "This bridge wasn't built. It was grown.",
+      "description": "roots of a fig tree spanning a river",
+      "footage_type": "landscape",
+      "search_queries": ["living root bridge meghalaya", "tree roots bridge river"]
+    }
+  ]
+}
+```
+
+Ideas whose script failed validation twice appear in a `skipped` array with
+the reasons, instead of vanishing silently.
+
+---
+
+## Configuration
+
+Everything lives in `config/config.yaml`; keys live in `.env`. Neither is ever
+hardcoded in source — including the topic and the audience.
+
+```yaml
+topic: "Everyday American foods with origins that sound made up"
+language: "English"
+# Ad rates follow the viewer's country, not the creator's. This is the one
+# lever on RPM the content itself controls: it steers angles, idiom and units.
+audience: "viewers in the United States"
+
+ideas:
+  number_of_selected_ideas: 6   # matches the YouTube daily upload quota
+  weights:                      # must sum to 1.0
+    viral: 0.30
+    curiosity: 0.30
+    shareability: 0.20
+    visual: 0.20
+  duplicate_threshold: 0.60     # Jaccard similarity above which ideas collide
+
+scripts:
+  min_scenes: 3
+  max_scenes: 6
+  words_per_second: 2.6         # narration pace; lower for Russian (~2.0)
+  duration_tolerance: 1.2       # reject if the estimate runs 20%+ over target
+  banned_openers: ["hello everyone", "did you know"]
+
+voice:
+  provider: "kokoro"            # kokoro | elevenlabs | say
+  kokoro_voice: "am_adam"       # 28 voices; a/b = US/UK, f/m = female/male
+  kokoro_speed: 1.3             # 1.0 reads slower than the scripts assume
+
+footage:
+  llm_selection: true           # the model picks the clip; see below
+  clips_per_query: 15
+  shortlist_size: 12
+
+render:
+  motion: true                  # slow zoom or pan on each scene
+  transition_seconds: 0.4       # cross-fade between scenes; 0 = hard cuts
+  subtitle_margin: 440          # keeps captions clear of YouTube's own overlay
+  subtitle_style: "word"        # one word at a time | "lines" for a 2-line card
+  subtitle_font_size: 96        # a single word carries a much bigger size
+
+music:
+  enabled: true                 # reads assets/music/*.mp3
+  volume: 0.12                  # ducked under the voice automatically
+```
+
+**Why the model picks the footage.** Stock APIs answer every query with
+thousands of results, so "the search returned something" says nothing about
+relevance — the top hit for *hands weaving vines* is a person sewing fabric
+indoors. Word overlap against the clip's description narrows the field; the
+model then reads the narration and the candidates together and answers what
+overlap cannot: does this footage show what the line is about? It may answer
+"none of these", in which case the scene renders black rather than misleading.
+
+**Rules the API's JSON Schema subset cannot express** — counts, lengths,
+ranges — are enforced in Dart instead. A script that breaks one is regenerated
+**once** with the specific problems appended to the prompt; if the retry also
+fails, that idea is skipped and the run continues.
+
+---
+
+## Cost
+
+Measured on `claude-opus-5`, one batch of ten:
+
+| Stage | Batch | Per video |
+|---|---|---|
+| 20 ideas | $0.085 | $0.009 |
+| 10 scripts (incl. 7 corrective retries) | $0.414 | $0.041 |
+| Footage choices (~55 scenes) | $0.343 | $0.034 |
+| Titles and descriptions | $0.081 | $0.008 |
+| **Total** | **$0.92** | **$0.092** |
+
+Scripts dominate, and `claude-sonnet-5` writes them for about a third of that
+with no visible quality drop. Everything after footage download is local CPU
+time: a video renders in 40–70 seconds.
+
+Free tiers and their ceilings:
+
+| Service | Free tier | What it means here |
+|---|---|---|
+| Kokoro (local) | unlimited | no quota at all |
+| Pexels | 200 req/hour | ~11 videos/hour; clips are cached |
+| ElevenLabs | 10k chars/month | ~25 videos, then paid |
+| YouTube upload | 10k units/day | **6 uploads/day** |
+
+Fully free mode: Kokoro or `--voice say`, `footage.llm_selection: false`, and
+`llm.provider: "ollama"`.
+
+---
+
+## Architecture
+
+```
+lib/src/
+  cli/       argument parsing, stage orchestration, resume
+  config/    typed view over config.yaml
+  core/      env, logger, retry/backoff, paths, atomic JSON I/O
+  llm/       LlmProvider interface + Claude / Ollama / Mock
+  models/    data types
+  ideas/     prompts, batch generator, scoring & de-duplication
+  scripts/   prompts, per-idea generator, validation rules
+  voice/     TtsProvider interface + Kokoro / ElevenLabs / say
+  footage/   Pexels client, relevance scoring, model-driven selection
+  render/    FFmpeg discovery, scene motion, transitions, captions, mux
+  publish/   YouTube metadata, review session, OAuth, uploader
+tool/        Kokoro bridge (Python), one-off maintenance scripts
+```
+
+Design rules the whole thing leans on:
+
+- **Every external service sits behind an interface.** Adding a voice engine
+  or a stock library is one new class, not a rewrite — that is how Kokoro was
+  added alongside ElevenLabs.
+- **Stages exchange JSON files on disk.** That is what makes resume free, and
+  what lets you stop after any step.
+- **Retries are typed.** `TransientFailure` (429, 5xx, timeouts) backs off and
+  retries; `PermanentFailure` (bad key, bad model) stops immediately. A
+  `retry-after` hint from the server may only *lengthen* the wait, never
+  cancel it — Anthropic answers an overloaded 529 with `retry-after: 0`, and
+  honouring that literally would hammer a server that just said it is full.
+- **Nothing destructive is silent.** A new batch archives the old one; an
+  outage never replaces good metadata with an empty file.
+
+### Talking to Claude
+
+There is no official Anthropic SDK for Dart, so `ClaudeProvider` calls the
+Messages API over raw HTTP. Two details worth knowing:
+
+- It uses **structured outputs** (`output_config.format` with a JSON Schema),
+  so replies are guaranteed to parse. The schema subset is restricted: no
+  `minItems`/`maxItems`, and every object needs `additionalProperties: false`
+  plus a full `required` list — which is why count and length checks live in
+  Dart.
+- A safety refusal returns **HTTP 200** with `stop_reason: "refusal"`, not an
+  error status. The provider checks `stop_reason` before reading content.
+
+---
+
+## Tests
+
+```bash
+dart analyze     # must report "No issues found!"
+dart test        # 129 tests, no network
+```
+
+Everything testable without a network is tested: scoring, de-duplication,
+script validation, caption timing, clip relevance, review decisions, retry
+backoff, file naming, quota arithmetic. Stages that talk to real services are
+exercised against fake providers.

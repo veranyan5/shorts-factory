@@ -1,0 +1,163 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+
+import '../core/retry.dart';
+
+/// One downloadable stock clip.
+class StockClip {
+  StockClip({
+    required this.id,
+    required this.url,
+    required this.pageUrl,
+    required this.width,
+    required this.height,
+    required this.durationSeconds,
+  });
+
+  final int id;
+
+  /// Direct link to the video file.
+  final String url;
+
+  /// Link to the clip's page. Its last path segment is a human-readable
+  /// description of the footage — the only content signal the API returns,
+  /// and what relevance scoring is built on.
+  final String pageUrl;
+  final int width;
+  final int height;
+  final int durationSeconds;
+
+  /// Vertical clips need no cropping; horizontal ones lose most of the frame.
+  bool get isPortrait => height > width;
+
+  /// e.g. "person-walking-on-suspended-bridge-outdoors-35883343".
+  String get slug {
+    final segments = pageUrl.split('/').where((s) => s.isNotEmpty);
+    if (segments.isEmpty) return '';
+    // Trailing numeric id carries no meaning.
+    return segments.last.replaceAll(RegExp(r'-?\d+$'), '');
+  }
+}
+
+/// Pexels video search. Free tier: 200 requests/hour, attribution required.
+class PexelsClient {
+  PexelsClient({required this.apiKey, http.Client? httpClient})
+      : _http = httpClient ?? http.Client();
+
+  final String apiKey;
+  final http.Client _http;
+
+  static const _endpoint = 'https://api.pexels.com/videos/search';
+
+  /// Returns candidates for [query], best first.
+  ///
+  /// Asks for portrait orientation, but Pexels honours it loosely, so the
+  /// caller still has to check [StockClip.isPortrait].
+  Future<List<StockClip>> search(String query, {int perPage = 10}) async {
+    final uri = Uri.parse(_endpoint).replace(queryParameters: {
+      'query': query,
+      'orientation': 'portrait',
+      'per_page': '$perPage',
+    });
+
+    final http.Response response;
+    try {
+      response = await _http.get(uri, headers: {'Authorization': apiKey});
+    } on SocketException catch (e) {
+      throw TransientFailure('Pexels search failed: ${e.message}');
+    }
+
+    if (response.statusCode == 429) {
+      throw TransientFailure('Pexels rate limit reached (429).');
+    }
+    if (response.statusCode == 401) {
+      throw PermanentFailure(
+        'Pexels rejected the API key. Check PEXELS_API_KEY in .env.',
+      );
+    }
+    if (response.statusCode >= 500) {
+      throw TransientFailure('Pexels returned ${response.statusCode}.');
+    }
+    if (response.statusCode != 200) {
+      throw PermanentFailure(
+        'Pexels returned ${response.statusCode}: ${response.body}',
+      );
+    }
+
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) return const [];
+
+    final videos = decoded['videos'];
+    if (videos is! List) return const [];
+
+    final clips = <StockClip>[];
+    for (final video in videos.whereType<Map<String, dynamic>>()) {
+      final file = _bestFile(video['video_files']);
+      if (file == null) continue;
+
+      clips.add(StockClip(
+        id: (video['id'] as num?)?.toInt() ?? 0,
+        url: file['link'].toString(),
+        pageUrl: video['url']?.toString() ?? '',
+        width: (file['width'] as num?)?.toInt() ?? 0,
+        height: (file['height'] as num?)?.toInt() ?? 0,
+        durationSeconds: (video['duration'] as num?)?.toInt() ?? 0,
+      ));
+    }
+    return clips;
+  }
+
+  /// Picks the smallest file at least 1080px on its short side — big enough
+  /// for a 1080x1920 frame, small enough not to waste bandwidth.
+  Map<String, dynamic>? _bestFile(Object? rawFiles) {
+    if (rawFiles is! List) return null;
+
+    final files = rawFiles
+        .whereType<Map<String, dynamic>>()
+        .where((file) => file['file_type'] == 'video/mp4')
+        .toList();
+    if (files.isEmpty) return null;
+
+    int shortSide(Map<String, dynamic> file) {
+      final w = (file['width'] as num?)?.toInt() ?? 0;
+      final h = (file['height'] as num?)?.toInt() ?? 0;
+      return w < h ? w : h;
+    }
+
+    files.sort((a, b) => shortSide(a).compareTo(shortSide(b)));
+    return files.firstWhere(
+      (file) => shortSide(file) >= 1080,
+      orElse: () => files.last,
+    );
+  }
+
+  /// Downloads [clip] to [targetPath]. Skips the request if the file exists,
+  /// which makes reruns free and keeps us inside the rate limit.
+  Future<void> download(StockClip clip, String targetPath) async {
+    final target = File(targetPath);
+    if (target.existsSync() && target.lengthSync() > 0) return;
+
+    target.parent.createSync(recursive: true);
+
+    final http.Response response;
+    try {
+      response = await _http.get(Uri.parse(clip.url));
+    } on SocketException catch (e) {
+      throw TransientFailure('Clip download failed: ${e.message}');
+    }
+
+    if (response.statusCode != 200) {
+      throw TransientFailure(
+        'Clip download returned ${response.statusCode}.',
+      );
+    }
+
+    final temp = File('$targetPath.part');
+    temp.writeAsBytesSync(response.bodyBytes);
+    temp.renameSync(targetPath);
+  }
+
+  void close() => _http.close();
+}

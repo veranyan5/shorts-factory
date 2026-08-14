@@ -1,0 +1,206 @@
+import '../config/app_config.dart';
+import '../core/logger.dart';
+import '../core/retry.dart';
+import '../llm/llm_provider.dart';
+import '../models/idea.dart';
+import '../models/script.dart';
+import 'script_prompts.dart';
+import 'script_validator.dart';
+
+/// An idea that produced no usable script. Recorded in the output so a
+/// missing script is visible rather than silently absent.
+class SkippedIdea {
+  SkippedIdea({
+    required this.ideaId,
+    required this.title,
+    required this.reasons,
+  });
+
+  final int ideaId;
+  final String title;
+  final List<String> reasons;
+
+  Map<String, dynamic> toJson() => {
+        'idea_id': ideaId,
+        'title': title,
+        'reasons': reasons,
+      };
+}
+
+class ScriptGenerationResult {
+  ScriptGenerationResult({
+    required this.scripts,
+    required this.skipped,
+    required this.usage,
+  });
+
+  final List<Script> scripts;
+  final List<SkippedIdea> skipped;
+  final LlmUsage usage;
+}
+
+/// Turns selected ideas into validated scripts, one API call per idea.
+///
+/// A script that fails validation is regenerated once with the specific
+/// problems fed back. Validation failures are prompt problems, not transient
+/// network problems, so a third identical attempt would only cost money —
+/// network-level retries stay the responsibility of [withRetry].
+class ScriptGenerator {
+  ScriptGenerator({
+    required this.config,
+    required this.llm,
+    required this.log,
+  });
+
+  final AppConfig config;
+  final LlmProvider llm;
+  final Logger log;
+
+  Future<ScriptGenerationResult> generate(List<Idea> ideas) async {
+    final validator = ScriptValidator(
+      scripts: config.scripts,
+      video: config.video,
+    );
+
+    final scripts = <Script>[];
+    final skipped = <SkippedIdea>[];
+    var usage = const LlmUsage();
+
+    for (var i = 0; i < ideas.length; i++) {
+      final idea = ideas[i];
+      log.info('Script ${i + 1}/${ideas.length} — "${idea.title}"');
+
+      final basePrompt = ScriptPrompts.forIdea(
+        idea: idea,
+        topic: config.topic,
+        durationSeconds: config.video.durationSeconds,
+        scripts: config.scripts,
+      );
+
+      var prompt = basePrompt;
+      List<String> problems = const [];
+      Script? accepted;
+
+      for (var attempt = 1; attempt <= 2; attempt++) {
+        final LlmResult result;
+        try {
+          result = await withRetry(
+            () => llm.generateJson(
+              LlmRequest(
+                system: ScriptPrompts.system(
+                  language: config.language,
+                  durationSeconds: config.video.durationSeconds,
+                  audience: config.audience,
+                ),
+                prompt: prompt,
+                jsonSchema: ScriptPrompts.schema(),
+                maxTokens: config.llm.maxTokens,
+              ),
+            ),
+            maxAttempts: config.network.retryCount,
+            log: log,
+            label: 'script for idea ${idea.id}',
+          );
+        } on PermanentFailure catch (e) {
+          problems = ['request failed: ${e.message}'];
+          log.error('Idea ${idea.id}: ${e.message}');
+          if (_isFatal(e.message)) {
+            log.error('This error will repeat for every idea — stopping.');
+            skipped.add(SkippedIdea(
+              ideaId: idea.id,
+              title: idea.title,
+              reasons: problems,
+            ));
+            return ScriptGenerationResult(
+              scripts: scripts,
+              skipped: skipped,
+              usage: usage,
+            );
+          }
+          break;
+        }
+
+        usage = usage + result.usage;
+
+        final candidate = _buildScript(
+          json: result.json,
+          idea: idea,
+          id: scripts.length + 1,
+        );
+
+        if (candidate == null) {
+          problems = ['response did not contain a usable narration or scenes'];
+        } else {
+          problems = validator.validate(candidate);
+          if (problems.isEmpty) {
+            accepted = candidate;
+            break;
+          }
+        }
+
+        if (attempt == 1) {
+          log.warn('Idea ${idea.id} attempt 1 rejected: '
+              '${problems.join("; ")}');
+          prompt = ScriptPrompts.correction(
+            previousPrompt: basePrompt,
+            problems: problems,
+          );
+        }
+      }
+
+      if (accepted != null) {
+        scripts.add(accepted);
+        log.debug('Idea ${idea.id} accepted '
+            '(${accepted.scenes.length} scenes, '
+            '${accepted.estimatedSeconds.toStringAsFixed(1)}s)');
+      } else {
+        log.warn('Idea ${idea.id} skipped: ${problems.join("; ")}');
+        skipped.add(SkippedIdea(
+          ideaId: idea.id,
+          title: idea.title,
+          reasons: problems,
+        ));
+      }
+    }
+
+    return ScriptGenerationResult(
+      scripts: scripts,
+      skipped: skipped,
+      usage: usage,
+    );
+  }
+
+  Script? _buildScript({
+    required Map<String, dynamic> json,
+    required Idea idea,
+    required int id,
+  }) {
+    final narration = json['narration']?.toString().trim() ?? '';
+    final rawScenes = json['scenes'];
+    if (narration.isEmpty || rawScenes is! List || rawScenes.isEmpty) {
+      return null;
+    }
+
+    final scenes = <Scene>[];
+    for (final node in rawScenes) {
+      final scene = Scene.tryParse(node, index: scenes.length);
+      if (scene != null) scenes.add(scene);
+    }
+    if (scenes.isEmpty) return null;
+
+    return Script(
+      id: id,
+      ideaId: idea.id,
+      title: idea.title,
+      narration: narration,
+      scenes: scenes,
+    ).withDerivedTimings(config.scripts.wordsPerSecond);
+  }
+
+  static bool _isFatal(String message) {
+    final lower = message.toLowerCase();
+    return lower.contains('api key') ||
+        lower.contains('not found') ||
+        lower.contains('rejected the request');
+  }
+}
