@@ -13,7 +13,7 @@ audience: "viewers in the United States"
 ideas:
   number_of_ideas: 100          # total ideas to generate
   batch_size: 20                # ideas per API request (keeps responses small + retryable)
-  number_of_selected_ideas: 6   # matches the YouTube API daily upload quota
+  number_of_selected_ideas: 10  # videos per batch
   # Weights used to compute the final score. Must sum to 1.0.
   weights:
     viral: 0.30

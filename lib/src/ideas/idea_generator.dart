@@ -23,11 +23,15 @@ class IdeaGenerator {
     required this.config,
     required this.llm,
     required this.log,
+    this.previousTitles = const [],
   });
 
   final AppConfig config;
   final LlmProvider llm;
   final Logger log;
+
+  /// Titles from earlier batches, so this run does not repeat them.
+  final List<String> previousTitles;
 
   /// How many earlier titles to show the model. Enough to prevent repeats,
   /// small enough not to bloat the prompt on a 100-idea run.
@@ -94,8 +98,13 @@ class IdeaGenerator {
     final from = alreadyHave.length > _maxAvoidTitles
         ? alreadyHave.length - _maxAvoidTitles
         : 0;
-    final avoid =
-        alreadyHave.sublist(from).map((idea) => idea.title).toList();
+    final avoid = [
+      // What earlier runs already published. Without this the model has no way
+      // to know a topic was covered last week and will cheerfully suggest it
+      // again.
+      ...previousTitles,
+      ...alreadyHave.sublist(from).map((idea) => idea.title),
+    ];
 
     return llm.generateJson(
       LlmRequest(

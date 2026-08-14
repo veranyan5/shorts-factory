@@ -7,6 +7,20 @@ channel.
 ---
 
 
+
+## Not repeating yourself
+
+Every batch records its topic and the titles it selected in
+`output/topic_history.json`. The next run passes those titles to the idea
+model as things to avoid, so a topic covered last week does not quietly come
+back as this week's number three.
+
+The file sits outside `output/metadata/`, which is archived when a new batch
+starts — a memory archived along with the batch would not be a memory at all.
+
+Reusing a topic is allowed and only prints a warning: already-published ideas
+are excluded either way, but a fresh topic gives the model more room.
+
 ## Uploading more than the API allows
 
 The YouTube API pays 1,600 quota units per upload out of a daily 10,000, so six

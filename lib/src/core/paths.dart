@@ -61,6 +61,13 @@ class ProjectPaths {
   /// Videos already on the channel, so a rerun cannot publish a duplicate.
   String get publishedFile => p.join(metadataDir, 'published.json');
 
+  /// Topics and titles from every batch so far.
+  ///
+  /// Outside the metadata folder deliberately: that folder is archived when a
+  /// new batch starts, and a memory archived with the batch cannot stop the
+  /// next run from repeating it.
+  String get topicHistoryFile => p.join(outputDir, 'topic_history.json');
+
   /// Every upload ever made, across all batches.
   ///
   /// Deliberately outside the metadata folder: that folder is archived when a

@@ -11,6 +11,7 @@ import '../core/paths.dart';
 import '../core/retry.dart';
 import '../ideas/idea_generator.dart';
 import '../ideas/idea_selector.dart';
+import '../ideas/topic_history.dart';
 import '../llm/llm_factory.dart';
 import '../llm/llm_provider.dart';
 import '../footage/clip_selector.dart';
@@ -278,6 +279,16 @@ class Runner {
   }) async {
     _archivePreviousBatch(log, newTopic: config.topic);
 
+    final history = TopicHistory.load(paths.topicHistoryFile);
+    if (history.covers(config.topic)) {
+      log.warn('This topic was used before. Ideas already published are '
+          'excluded, but a fresh topic gives the model more room.');
+    }
+    if (!history.isEmpty) {
+      log.info('Avoiding ${history.recentTitles().length} title(s) from '
+          '${history.runs.length} earlier batch(es).');
+    }
+
     // Resume only when the checkpoint was produced for the same topic by the
     // same provider — otherwise a `--provider mock` test run would silently
     // feed placeholder ideas into a real Claude run.
@@ -296,6 +307,7 @@ class Runner {
         config: config,
         llm: llm,
         log: log,
+        previousTitles: history.recentTitles(),
       ).generate();
 
       rawIdeas = result.ideas;
@@ -334,6 +346,17 @@ class Runner {
       'ideas': selection.selected.map((idea) => idea.toJson()).toList(),
     });
 
+    // Recorded here rather than after rendering: what must not be repeated is
+    // the idea, and by this point it is fixed. A run abandoned later would
+    // otherwise leave its ideas free to come back next time.
+    history
+        .withRun(TopicRun(
+          topic: config.topic,
+          at: DateTime.now(),
+          titles: selection.selected.map((idea) => idea.title).toList(),
+        ))
+        .save(paths.topicHistoryFile);
+
     log.info('Removed ${selection.duplicatesRemoved} near-duplicate idea(s).');
     log.say('');
     log.say('Top ${selection.selected.length} ideas:');
@@ -346,6 +369,7 @@ class Runner {
     log.say('Saved:');
     log.say('  all ideas  -> ${paths.rawIdeasFile}');
     log.say('  selected   -> ${paths.selectedIdeasFile}');
+    log.say('  history    -> ${paths.topicHistoryFile}');
   }
 
   List<Idea>? _loadRawIdeas({
@@ -597,23 +621,21 @@ class Runner {
       return;
     }
 
-    // The daily allowance is spent 1600 units at a time; stopping here beats
-    // discovering the ceiling with half a batch online.
+    // The local tally is an estimate: it cannot see uploads made from another
+    // machine, and the project's allowance may have been raised. So it warns
+    // rather than blocks — Google decides, and the loop below stops cleanly
+    // the moment it says no.
     final alreadyToday = YoutubeUploader.uploadedToday(
       YoutubeUploader.loadHistory(paths.uploadHistoryFile),
     );
-    final room = YoutubeUploader.dailyUploadLimit - alreadyToday;
-    if (room <= 0) {
-      throw PermanentFailure(
-        'Already uploaded $alreadyToday video(s) since the quota reset, which '
-        'is all the API allows before the next one (midnight Pacific). The rest go up by hand — the list is in '
-        'output/upload_sheet.md — and then: '
-        'dart run :shorts_factory --mark-published <ids>',
-      );
+    if (alreadyToday >= YoutubeUploader.dailyUploadLimit) {
+      log.warn('$alreadyToday upload(s) already went through since the quota '
+          'reset. The default allowance covers '
+          '${YoutubeUploader.dailyUploadLimit}, so YouTube may refuse — '
+          'trying anyway.');
     }
 
-    final todo = queue.take(room).toList();
-    final leftovers = queue.skip(room).toList();
+    final todo = queue;
 
     final auth = YoutubeAuth(
       clientId: env['GOOGLE_CLIENT_ID'] ?? '',
@@ -654,6 +676,8 @@ class Runner {
           _writePublished(results);
         } on PermanentFailure catch (e) {
           log.error('#${entry.scriptId} failed: ${e.message}');
+          // Every further attempt would fail the same way and each one costs
+          // another round trip; the rest go up by hand instead.
           if (e.message.contains('quota')) break;
         }
       }
@@ -662,6 +686,8 @@ class Runner {
       auth.close();
     }
 
+    final leftovers =
+        queue.where((e) => !results.containsKey(e.scriptId)).toList();
     final fresh = results.length - published.length;
     log.say('');
     log.say('Uploaded $fresh video(s):');
@@ -672,8 +698,9 @@ class Runner {
     }
     if (leftovers.isNotEmpty) {
       log.say('');
-      log.say('${leftovers.length} left over — upload these by hand, then '
-          'record them so they are not published twice:');
+      log.say('${leftovers.length} did not go up. Upload these by hand — '
+          'dart run :shorts_factory --hand-off — or record them afterwards '
+          'so they are not published twice:');
       for (final entry in leftovers) {
         final path = _findVideo(entry.scriptId, entry.title, videoDir);
         log.say('  #${entry.scriptId}  ${entry.title}');
