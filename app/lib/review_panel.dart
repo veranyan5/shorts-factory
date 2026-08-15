@@ -48,69 +48,145 @@ class _ReviewPanelState extends State<ReviewPanel> {
     // the guard above makes it a no-op unless the selection actually changed.
     _syncPlayer();
 
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 300,
-            child: Column(
-              children: [
-                Expanded(
-                  child: video.isRendered
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: Video(controller: _controller),
-                        )
-                      : const _NoFile(),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // The video is 9:16. Sizing the column from the available height
+        // rather than fixing its width keeps the frame as large as the window
+        // allows instead of leaving it stranded in a narrow strip.
+        const controlsHeight = 64.0;
+        final playerHeight = (constraints.maxHeight - 40 - controlsHeight)
+            .clamp(200.0, double.infinity);
+        final playerWidth =
+            (playerHeight * 9 / 16).clamp(180.0, constraints.maxWidth * 0.45);
+
+        return Padding(
+          padding: const EdgeInsets.all(20),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: playerWidth,
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: video.isRendered
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Video(
+                                controller: _controller,
+                                controls: AdaptiveVideoControls,
+                              ),
+                            )
+                          : const _NoFile(),
+                    ),
+                    const SizedBox(height: 12),
+                    _Decision(store: widget.store, video: video),
+                  ],
                 ),
-                const SizedBox(height: 14),
-                _Decision(store: widget.store, scriptId: video.scriptId),
-              ],
-            ),
-          ),
-          const SizedBox(width: 24),
-          Expanded(
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SelectableText(
-                    video.title,
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Placed above the description on purpose: this is the one
-                  // thing on screen that can stop a video being published.
-                  if (video.concerns.isNotEmpty)
-                    _Concerns(concerns: video.concerns),
-
-                  const _Label('Narration'),
-                  SelectableText(video.narration),
-                  const SizedBox(height: 18),
-                  const _Label('Description'),
-                  SelectableText(video.description),
-                  const SizedBox(height: 18),
-                  const _Label('Tags'),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
+              ),
+              const SizedBox(width: 28),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final tag in video.tags) Chip(label: Text(tag)),
+                      Row(
+                        children: [
+                          _StatePill(video: video),
+                          const SizedBox(width: 10),
+                          Text(
+                            '#${video.scriptId}',
+                            style: Theme.of(context).textTheme.labelMedium,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      SelectableText(
+                        video.title,
+                        style: Theme.of(context)
+                            .textTheme
+                            .headlineSmall
+                            ?.copyWith(height: 1.25),
+                      ),
+                      const SizedBox(height: 20),
+
+                      // Above the description on purpose: this is the one
+                      // thing on screen that can stop a video being published.
+                      if (video.concerns.isNotEmpty)
+                        _Concerns(concerns: video.concerns),
+
+                      const _Label('Narration'),
+                      SelectableText(
+                        video.narration,
+                        style: const TextStyle(height: 1.5),
+                      ),
+                      const SizedBox(height: 22),
+                      const _Label('Description'),
+                      SelectableText(
+                        video.description,
+                        style: const TextStyle(height: 1.5),
+                      ),
+                      const SizedBox(height: 22),
+                      const _Label('Tags'),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final tag in video.tags)
+                            Chip(
+                              label: Text(tag),
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                            ),
+                        ],
+                      ),
+                      if (video.isPublished) ...[
+                        const SizedBox(height: 22),
+                        const _Label('Published'),
+                        SelectableText(video.published!.url),
+                      ],
+                      const SizedBox(height: 20),
                     ],
                   ),
-                  if (video.isPublished) ...[
-                    const SizedBox(height: 18),
-                    const _Label('Published'),
-                    SelectableText(video.published!.url),
-                  ],
-                ],
+                ),
               ),
-            ),
+            ],
           ),
-        ],
+        );
+      },
+    );
+  }
+}
+
+/// The decision this video already carries, if any.
+class _StatePill extends StatelessWidget {
+  const _StatePill({required this.video});
+
+  final dynamic video;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    final (String text, Color color) = switch (video) {
+      final v when v.isPublished as bool => ('Published', scheme.primary),
+      final v when v.isApproved as bool => ('Approved', Colors.green),
+      final v when v.isRejected as bool => ('Rejected', scheme.error),
+      _ => ('Not judged yet', scheme.outline),
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        border: Border.all(color: color.withValues(alpha: 0.6)),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        text,
+        style: Theme.of(context)
+            .textTheme
+            .labelSmall
+            ?.copyWith(color: color, letterSpacing: 0.3),
       ),
     );
   }
@@ -127,32 +203,39 @@ class _Concerns extends StatelessWidget {
 
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 20),
-      padding: const EdgeInsets.all(14),
+      margin: const EdgeInsets.only(bottom: 24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: scheme.tertiaryContainer,
-        borderRadius: BorderRadius.circular(10),
+        color: scheme.tertiaryContainer.withValues(alpha: 0.55),
+        border: Border(
+          left: BorderSide(color: scheme.tertiary, width: 3),
+        ),
+        borderRadius: const BorderRadius.horizontal(
+          right: Radius.circular(10),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(Icons.help_outline, size: 18, color: scheme.tertiary),
-              const SizedBox(width: 8),
-              Text(
-                'Unverified claims — listen for these',
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-            ],
+          Text(
+            concerns.length == 1
+                ? '1 unverified claim — listen for it'
+                : '${concerns.length} unverified claims — listen for these',
+            style: Theme.of(context)
+                .textTheme
+                .titleSmall
+                ?.copyWith(color: scheme.onTertiaryContainer),
           ),
           const SizedBox(height: 10),
           for (final concern in concerns)
             Padding(
-              padding: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.only(bottom: 8),
               child: SelectableText(
                 concern,
-                style: Theme.of(context).textTheme.bodySmall,
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(height: 1.45),
               ),
             ),
         ],
@@ -162,38 +245,96 @@ class _Concerns extends StatelessWidget {
 }
 
 class _Decision extends StatelessWidget {
-  const _Decision({required this.store, required this.scriptId});
+  const _Decision({required this.store, required this.video});
 
   final BatchStore store;
-  final int scriptId;
+  final dynamic video;
 
   @override
   Widget build(BuildContext context) {
+    final id = video.scriptId as int;
+
+    // Labels are one word: "Approve A" wrapped onto two lines at this width,
+    // and a button that breaks its own label reads as broken.
     return Row(
       children: [
         Expanded(
-          child: FilledButton.icon(
-            onPressed: () => store.decide(scriptId, approved: true),
-            icon: const Icon(Icons.check),
-            label: const Text('Approve  A'),
+          child: _KeyButton(
+            filled: true,
+            icon: Icons.check,
+            label: 'Approve',
+            shortcut: 'A',
+            onPressed: () => store.decide(id, approved: true),
           ),
         ),
         const SizedBox(width: 8),
         Expanded(
-          child: OutlinedButton.icon(
-            onPressed: () => store.decide(scriptId, approved: false),
-            icon: const Icon(Icons.close),
-            label: const Text('Reject  R'),
+          child: _KeyButton(
+            filled: false,
+            icon: Icons.close,
+            label: 'Reject',
+            shortcut: 'R',
+            onPressed: () => store.decide(id, approved: false),
           ),
         ),
         const SizedBox(width: 8),
-        IconButton(
-          tooltip: 'Skip for now  (S)',
-          onPressed: store.skip,
-          icon: const Icon(Icons.skip_next),
+        Tooltip(
+          message: 'Skip for now  (S)',
+          child: IconButton.outlined(
+            onPressed: store.skip,
+            icon: const Icon(Icons.skip_next),
+          ),
         ),
       ],
     );
+  }
+}
+
+/// A button that shows its keyboard shortcut without crowding the label.
+class _KeyButton extends StatelessWidget {
+  const _KeyButton({
+    required this.filled,
+    required this.icon,
+    required this.label,
+    required this.shortcut,
+    required this.onPressed,
+  });
+
+  final bool filled;
+  final IconData icon;
+  final String label;
+  final String shortcut;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(icon, size: 18),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(label, maxLines: 1, overflow: TextOverflow.fade,
+              softWrap: false),
+        ),
+        const SizedBox(width: 8),
+        Opacity(
+          opacity: 0.6,
+          child: Text(shortcut,
+              style: const TextStyle(fontSize: 11, fontFamily: 'Menlo')),
+        ),
+      ],
+    );
+
+    final style = ButtonStyle(
+      padding: WidgetStateProperty.all(
+        const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+      ),
+    );
+
+    return filled
+        ? FilledButton(onPressed: onPressed, style: style, child: content)
+        : OutlinedButton(onPressed: onPressed, style: style, child: content);
   }
 }
 
@@ -204,9 +345,19 @@ class _NoFile extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
         ),
-        child: const Center(child: Text('Not rendered')),
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.videocam_off,
+                  color: Theme.of(context).colorScheme.outline),
+              const SizedBox(height: 8),
+              const Text('Not rendered'),
+            ],
+          ),
+        ),
       );
 }
 
@@ -217,11 +368,11 @@ class _Label extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.only(bottom: 8),
         child: Text(
           text.toUpperCase(),
           style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                letterSpacing: 1.1,
+                letterSpacing: 1.2,
                 color: Theme.of(context).colorScheme.outline,
               ),
         ),

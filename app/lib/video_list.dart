@@ -43,11 +43,21 @@ class _VideoTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
 
     return Material(
-      color: selected ? scheme.primaryContainer : Colors.transparent,
+      color: selected
+          ? scheme.primaryContainer.withValues(alpha: 0.5)
+          : Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(
+                width: 3,
+                color: selected ? scheme.primary : Colors.transparent,
+              ),
+            ),
+          ),
+          padding: const EdgeInsets.fromLTRB(11, 12, 14, 12),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -84,12 +94,20 @@ class _VideoTile extends StatelessWidget {
                           const SizedBox(width: 8),
                           // The count, not just a mark: three unverified
                           // claims deserve more attention than one.
-                          Text(
-                            '${video.concerns.length} unverified',
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(color: scheme.tertiary),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: scheme.tertiary.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              '${video.concerns.length} unverified',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(color: scheme.tertiary),
+                            ),
                           ),
                         ],
                       ],

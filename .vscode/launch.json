@@ -1,0 +1,85 @@
+{
+  // Run and debug both halves of the project from the editor.
+  //
+  // The app entries live under app/, the pipeline entries run the CLI in the
+  // repository root — the same commands the app spawns, so a stage can be
+  // debugged on its own without going through the window.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "App (debug)",
+      "request": "launch",
+      "type": "dart",
+      "program": "app/lib/main.dart",
+      "cwd": "app",
+      "deviceId": "macos"
+    },
+    {
+      "name": "App (profile)",
+      "request": "launch",
+      "type": "dart",
+      "program": "app/lib/main.dart",
+      "cwd": "app",
+      "deviceId": "macos",
+      "flutterMode": "profile"
+    },
+    {
+      "name": "Pipeline: ideas",
+      "request": "launch",
+      "type": "dart",
+      "program": "bin/shorts_factory.dart",
+      "args": ["--generate-ideas"]
+    },
+    {
+      "name": "Pipeline: scripts",
+      "request": "launch",
+      "type": "dart",
+      "program": "bin/shorts_factory.dart",
+      "args": ["--generate-scripts"]
+    },
+    {
+      "name": "Pipeline: metadata",
+      "request": "launch",
+      "type": "dart",
+      "program": "bin/shorts_factory.dart",
+      "args": ["--generate-metadata"]
+    },
+    {
+      "name": "Pipeline: check footage",
+      "request": "launch",
+      "type": "dart",
+      "program": "bin/shorts_factory.dart",
+      "args": ["--check-footage"]
+    },
+    {
+      "name": "Pipeline: render all",
+      "request": "launch",
+      "type": "dart",
+      "program": "bin/shorts_factory.dart",
+      "args": ["--make-video", "--all"]
+    },
+    {
+      "name": "Pipeline: publish (private)",
+      "request": "launch",
+      "type": "dart",
+      "program": "bin/shorts_factory.dart",
+      "args": ["--publish", "--privacy", "private"]
+    },
+    {
+      "name": "Pipeline: status",
+      "request": "launch",
+      "type": "dart",
+      "program": "bin/shorts_factory.dart",
+      "args": ["--status"]
+    },
+    {
+      // Costs nothing and touches no network: for exercising the pipeline's
+      // plumbing without spending on a model.
+      "name": "Pipeline: ideas (mock provider)",
+      "request": "launch",
+      "type": "dart",
+      "program": "bin/shorts_factory.dart",
+      "args": ["--generate-ideas", "--provider", "mock"]
+    }
+  ]
+}

@@ -32,6 +32,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _showPublish = false;
   bool _showLog = true;
+  double _logHeight = 150;
 
   @override
   void initState() {
@@ -114,7 +115,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ],
                         ),
                 ),
-                if (_showLog) _LogPanel(sink: widget.logSink),
+                if (_showLog)
+                  _LogPanel(
+                    sink: widget.logSink,
+                    height: _logHeight,
+                    // Dragged rather than fixed: a failing stage needs room
+                    // to read, a quiet one is better out of the way.
+                    onResize: (delta) => setState(() {
+                      _logHeight = (_logHeight - delta).clamp(80.0, 460.0);
+                    }),
+                  ),
               ],
             ),
           ),
@@ -156,9 +166,9 @@ class _StatusStrip extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleSmall,
               ),
             ),
-            _Stat('${store.approvedCount}/${store.videos.length} approved'),
-            _Stat('${store.undecidedCount} to watch'),
-            _Stat('${store.uploadedToday} uploaded today'),
+            _Stat('${store.approvedCount}/${store.videos.length}', 'approved'),
+            _Stat('${store.undecidedCount}', 'to watch'),
+            _Stat('${store.uploadedToday}', 'uploaded today'),
             const SizedBox(width: 12),
             IconButton(
               tooltip: 'Refresh',
@@ -184,14 +194,28 @@ class _StatusStrip extends StatelessWidget {
 }
 
 class _Stat extends StatelessWidget {
-  const _Stat(this.text);
+  const _Stat(this.value, this.label);
 
-  final String text;
+  final String value;
+  final String label;
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(left: 18),
-        child: Text(text, style: Theme.of(context).textTheme.bodySmall),
+        padding: const EdgeInsets.only(left: 22),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            Text(value, style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
+            ),
+          ],
+        ),
       );
 }
 
@@ -223,29 +247,64 @@ class _EmptyBatch extends StatelessWidget {
 }
 
 class _LogPanel extends StatelessWidget {
-  const _LogPanel({required this.sink});
+  const _LogPanel({
+    required this.sink,
+    required this.height,
+    required this.onResize,
+  });
 
   final LogSink sink;
+  final double height;
+  final void Function(double delta) onResize;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 180,
-      child: Material(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        child: AnimatedBuilder(
-          animation: sink,
-          builder: (context, _) => ListView.builder(
-            reverse: true,
-            padding: const EdgeInsets.all(12),
-            itemCount: sink.lines.length,
-            itemBuilder: (context, i) => SelectableText(
-              sink.lines[sink.lines.length - 1 - i],
-              style: const TextStyle(fontFamily: 'Menlo', fontSize: 11),
+    final scheme = Theme.of(context).colorScheme;
+
+    return Column(
+      children: [
+        MouseRegion(
+          cursor: SystemMouseCursors.resizeRow,
+          child: GestureDetector(
+            onVerticalDragUpdate: (details) => onResize(details.delta.dy),
+            child: Container(
+              height: 8,
+              color: scheme.surfaceContainerHighest,
+              alignment: Alignment.center,
+              child: Container(
+                width: 40,
+                height: 2,
+                decoration: BoxDecoration(
+                  color: scheme.outlineVariant,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
             ),
           ),
         ),
-      ),
+        SizedBox(
+          height: height,
+          child: Material(
+            color: scheme.surfaceContainerLow,
+            child: AnimatedBuilder(
+              animation: sink,
+              builder: (context, _) => ListView.builder(
+                reverse: true,
+                padding: const EdgeInsets.all(12),
+                itemCount: sink.lines.length,
+                itemBuilder: (context, i) => SelectableText(
+                  sink.lines[sink.lines.length - 1 - i],
+                  style: const TextStyle(
+                    fontFamily: 'Menlo',
+                    fontSize: 11,
+                    height: 1.45,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

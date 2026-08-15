@@ -14,6 +14,10 @@ output/
 # OAuth refresh token — a standing key to the YouTube channel
 .youtube-token.json
 tool/kokoro-env/
+# Editor launch configurations are shared on purpose; local state is not.
+.vscode/*
+!.vscode/launch.json
+
 .DS_Store
 .claude/settings.local.json
 
