@@ -12,14 +12,40 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
 
-  final root = ProjectRoot.resolve();
-  runApp(ShortsFactoryApp(projectRoot: root));
+  runApp(ShortsFactoryApp(projectRoot: ProjectRoot.resolve()));
 }
 
-class ShortsFactoryApp extends StatelessWidget {
+class ShortsFactoryApp extends StatefulWidget {
   const ShortsFactoryApp({super.key, required this.projectRoot});
 
   final String? projectRoot;
+
+  @override
+  State<ShortsFactoryApp> createState() => _ShortsFactoryAppState();
+}
+
+class _ShortsFactoryAppState extends State<ShortsFactoryApp> {
+  String? _root;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _root = widget.projectRoot;
+  }
+
+  Future<void> _choose() async {
+    final chosen = await ProjectRoot.choose();
+    setState(() {
+      if (chosen == null) {
+        _error = 'That folder has no config/config.yaml in it, so it is not '
+            'a Shorts Factory project.';
+      } else {
+        _root = chosen;
+        _error = null;
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,15 +58,15 @@ class ShortsFactoryApp extends StatelessWidget {
       title: 'Shorts Factory',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(colorScheme: scheme, useMaterial3: true),
-      home: projectRoot == null
-          ? const _NoProject()
-          : _Loaded(projectRoot: projectRoot!),
+      home: _root == null
+          ? _NoProject(onChoose: _choose, error: _error)
+          : _Loaded(key: ValueKey(_root), projectRoot: _root!),
     );
   }
 }
 
 class _Loaded extends StatefulWidget {
-  const _Loaded({required this.projectRoot});
+  const _Loaded({super.key, required this.projectRoot});
 
   final String projectRoot;
 
@@ -85,7 +111,10 @@ class _LoadedState extends State<_Loaded> {
 
 /// Shown when the app cannot tell which project it belongs to.
 class _NoProject extends StatelessWidget {
-  const _NoProject();
+  const _NoProject({required this.onChoose, this.error});
+
+  final VoidCallback onChoose;
+  final String? error;
 
   @override
   Widget build(BuildContext context) {
@@ -103,15 +132,25 @@ class _NoProject extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               const Text(
-                'This app reads a Shorts Factory project — the folder holding '
-                'config/config.yaml and output/. Start it from inside that '
-                'folder, or point it at one:',
+                'This app works on a Shorts Factory project — the folder '
+                'holding config/config.yaml and output/. Pick it once and it '
+                'will be remembered.',
               ),
-              const SizedBox(height: 12),
-              const SelectableText(
-                'SHORTS_FACTORY_ROOT=/path/to/shorts_factory flutter run',
-                style: TextStyle(fontFamily: 'Menlo', fontSize: 12),
+              const SizedBox(height: 20),
+              FilledButton.icon(
+                onPressed: onChoose,
+                icon: const Icon(Icons.folder_open),
+                label: const Text('Choose project folder'),
               ),
+              if (error != null) ...[
+                const SizedBox(height: 16),
+                Text(
+                  error!,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ],
             ],
           ),
         ),

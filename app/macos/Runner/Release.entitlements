@@ -2,7 +2,23 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!--
+	  The sandbox is off deliberately.
+
+	  This app is a front end over a project folder the user picks anywhere on
+	  disk, it runs the pipeline as a child `dart` process, and that pipeline
+	  shells out to ffmpeg and a local speech synthesizer. A sandboxed app can
+	  do none of those things. The alternative — bundling every tool and
+	  confining the project to a container — would make it a different program
+	  from the one the CLI is.
+
+	  The cost is that this build cannot go to the App Store, which it was
+	  never going to do: it is a local tool for the person who owns the
+	  project it edits.
+	-->
 	<key>com.apple.security.app-sandbox</key>
+	<false/>
+	<key>com.apple.security.network.client</key>
 	<true/>
 </dict>
 </plist>
