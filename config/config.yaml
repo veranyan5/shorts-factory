@@ -87,6 +87,17 @@ voice:
   # picks a voice by system locale and reads English with that accent.
   say_voice: "Samantha"
 
+# Checking the finished narration for invented facts.
+#
+# Uses a *different* model from the one that wrote the script: a model asked
+# to check its own work defends it. A contradicted claim buys one rewrite;
+# whatever survives is shown during --review.
+fact_check:
+  enabled: true
+  provider: "claude"            # claude | ollama | mock — independent of llm.provider
+  claude_model: "claude-haiku-4-5"
+  ollama_model: "gemma3:12b"
+
 llm:
   # "claude"  -> Anthropic API   (PAID, needs ANTHROPIC_API_KEY)
   # "ollama"  -> local model     (FREE, needs `brew install ollama`)

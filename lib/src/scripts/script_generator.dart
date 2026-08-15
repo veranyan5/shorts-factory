@@ -1,6 +1,8 @@
 import '../config/app_config.dart';
 import '../core/logger.dart';
 import '../core/retry.dart';
+import '../facts/fact_checker.dart';
+import '../facts/fact_report.dart';
 import '../llm/llm_provider.dart';
 import '../models/idea.dart';
 import '../models/script.dart';
@@ -50,11 +52,17 @@ class ScriptGenerator {
     required this.config,
     required this.llm,
     required this.log,
+    this.factChecker,
   });
 
   final AppConfig config;
   final LlmProvider llm;
   final Logger log;
+
+  /// Judges the finished narration. Deliberately a separate object with its
+  /// own provider: a model checking its own work defends it. Null switches
+  /// fact checking off.
+  final FactChecker? factChecker;
 
   Future<ScriptGenerationResult> generate(List<Idea> ideas) async {
     final validator = ScriptValidator(
@@ -133,8 +141,24 @@ class ScriptGenerator {
         } else {
           problems = validator.validate(candidate);
           if (problems.isEmpty) {
-            accepted = candidate;
-            break;
+            // Structure is sound; now ask whether any of it is true. This runs
+            // last because there is no point checking the facts of a script
+            // that is about to be thrown out for a broken scene split.
+            final report = await _checkFacts(candidate);
+
+            // A contradiction is worth one rewrite. Doubt is not: plenty of
+            // true statements cannot be confirmed, and rewriting would not
+            // make them more confirmable — it would just churn every script.
+            if (report != null && report.needsRewrite && attempt == 1) {
+              problems = report.problems;
+            } else {
+              accepted = candidate.copyWith(
+                concerns: report?.concerns
+                    .map((c) => '${c.status.name}: ${c.claim} — ${c.reason}')
+                    .toList(),
+              );
+              break;
+            }
           }
         }
 
@@ -168,6 +192,20 @@ class ScriptGenerator {
       skipped: skipped,
       usage: usage,
     );
+  }
+
+  /// Returns null when fact checking is switched off entirely.
+  Future<FactReport?> _checkFacts(Script candidate) async {
+    final checker = factChecker;
+    if (checker == null) return null;
+
+    final report = await checker.check(candidate);
+    if (!report.checked) {
+      // Distinguished from a clean pass on purpose: nothing was verified, and
+      // saying so is more useful than implying the script was cleared.
+      log.warn('Idea ${candidate.ideaId}: fact check produced no verdict.');
+    }
+    return report;
   }
 
   Script? _buildScript({

@@ -52,6 +52,54 @@ ReviewSession _session(List<String> answers, {List<String>? opened}) =>
     );
 
 void main() {
+  test('unverified claims are shown before the decision', () async {
+    // The point of the fact check is that a person hears about the doubt
+    // *before* approving, not that it sits in a JSON file nobody opens.
+    final sink = _Sink();
+    final session = ReviewSession(
+      log: Logger(minLevel: LogLevel.error, useColor: false),
+      input: _FakeStdin(['a']),
+      output: sink,
+      open: (_) async {},
+    );
+
+    await session.run([
+      ReviewItem(
+        scriptId: 1,
+        title: 'Title',
+        description: 'Description',
+        videoPath: '/tmp/a.mp4',
+        seconds: 20,
+        concerns: const ['doubtful: Toasters pop left — cannot confirm.'],
+      ),
+    ]);
+
+    expect(sink.buffer.toString(), contains('Unverified claims'));
+    expect(sink.buffer.toString(), contains('Toasters pop left'));
+  });
+
+  test('a clean video shows no claims section', () async {
+    final sink = _Sink();
+    final session = ReviewSession(
+      log: Logger(minLevel: LogLevel.error, useColor: false),
+      input: _FakeStdin(['a']),
+      output: sink,
+      open: (_) async {},
+    );
+
+    await session.run([
+      ReviewItem(
+        scriptId: 1,
+        title: 'Title',
+        description: 'Description',
+        videoPath: '/tmp/a.mp4',
+        seconds: 20,
+      ),
+    ]);
+
+    expect(sink.buffer.toString(), isNot(contains('Unverified claims')));
+  });
+
   test('records an approval and a rejection', () async {
     final decisions =
         await _session(['a', 'r', 'too slow']).run([_item(1), _item(2)]);

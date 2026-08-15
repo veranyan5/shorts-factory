@@ -40,6 +40,13 @@ class ClaudeProvider implements LlmProvider {
     'claude-fable-5': (10.0, 50.0),
   };
 
+  /// Whether this model accepts the `effort` control.
+  ///
+  /// The Haiku line rejects it with a 400, so sending it anyway turns the
+  /// cheapest model in the range into one that cannot be used at all — which
+  /// matters because it is the natural choice for the fact checker.
+  static bool supportsEffort(String model) => !model.contains('haiku');
+
   @override
   String get id => 'claude';
 
@@ -68,7 +75,7 @@ class ClaudeProvider implements LlmProvider {
       'max_tokens': request.maxTokens,
       'system': request.system,
       'output_config': {
-        'effort': effort,
+        if (supportsEffort(model)) 'effort': effort,
         'format': {'type': 'json_schema', 'schema': request.jsonSchema},
       },
       'messages': [

@@ -12,6 +12,7 @@ class Script {
     required this.narration,
     required this.scenes,
     this.estimatedSeconds = 0,
+    this.concerns = const [],
   });
 
   final int id;
@@ -20,6 +21,13 @@ class Script {
   final String narration;
   final List<Scene> scenes;
   final double estimatedSeconds;
+
+  /// Claims the fact checker would not confirm, carried through to review.
+  ///
+  /// A contradicted claim gets one rewrite; whatever survives that lands here,
+  /// so the person approving the video is told what to listen for rather than
+  /// having to catch it cold.
+  final List<String> concerns;
 
   /// The first sentence of the narration — the part that has to earn the
   /// viewer's attention.
@@ -58,16 +66,18 @@ class Script {
       narration: narration,
       scenes: timed,
       estimatedSeconds: cursor,
+      concerns: concerns,
     );
   }
 
-  Script copyWith({int? id}) => Script(
+  Script copyWith({int? id, List<String>? concerns}) => Script(
         id: id ?? this.id,
         ideaId: ideaId,
         title: title,
         narration: narration,
         scenes: scenes,
         estimatedSeconds: estimatedSeconds,
+        concerns: concerns ?? this.concerns,
       );
 
   Map<String, dynamic> toJson() => {
@@ -78,6 +88,7 @@ class Script {
         'narration': narration,
         'estimated_seconds': double.parse(estimatedSeconds.toStringAsFixed(2)),
         'scenes': scenes.map((scene) => scene.toJson()).toList(),
+        if (concerns.isNotEmpty) 'concerns': concerns,
       };
 
   static Script fromJson(Map<String, dynamic> json) {
@@ -88,6 +99,11 @@ class Script {
       title: json['title']?.toString() ?? '',
       narration: json['narration']?.toString() ?? '',
       estimatedSeconds: (json['estimated_seconds'] as num?)?.toDouble() ?? 0,
+      concerns: (json['concerns'] as List?)
+              ?.map((c) => c.toString())
+              .where((c) => c.isNotEmpty)
+              .toList() ??
+          const [],
       scenes: rawScenes is List
           ? rawScenes
               .whereType<Map<String, dynamic>>()

@@ -115,6 +115,12 @@ AppConfig _config() => AppConfig(
         kokoroVoice: 'am_michael',
         kokoroSpeed: 1.0,
       ),
+      factCheck: FactCheckConfig(
+        enabled: false,
+        provider: 'mock',
+        claudeModel: 'claude-haiku-4-5',
+        ollamaModel: 'gemma3:12b',
+      ),
       footage: FootageConfig(
         llmSelection: false,
         clipsPerQuery: 15,

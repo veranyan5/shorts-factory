@@ -44,6 +44,7 @@ class ReviewItem {
     required this.description,
     required this.videoPath,
     required this.seconds,
+    this.concerns = const [],
   });
 
   final int scriptId;
@@ -51,6 +52,11 @@ class ReviewItem {
   final String description;
   final String videoPath;
   final double seconds;
+
+  /// Claims the fact checker would not confirm. Shown before the decision so
+  /// the reviewer knows what to listen for, rather than having to catch it
+  /// cold on a twenty-second video.
+  final List<String> concerns;
 }
 
 /// Walks the operator through the rendered batch, one video at a time.
@@ -111,6 +117,13 @@ class ReviewSession {
       _out.writeln('');
       _out.writeln(item.description.trim());
       _out.writeln('');
+      if (item.concerns.isNotEmpty) {
+        _out.writeln('Unverified claims — listen for these:');
+        for (final concern in item.concerns) {
+          _out.writeln('  ! $concern');
+        }
+        _out.writeln('');
+      }
       _out.writeln(item.videoPath);
 
       await _open(item.videoPath);

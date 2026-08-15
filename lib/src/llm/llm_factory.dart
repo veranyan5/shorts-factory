@@ -7,24 +7,44 @@ import 'ollama_provider.dart';
 
 /// Single place where a provider name becomes an implementation.
 /// Adding a vendor later means one new class plus one line here.
-LlmProvider createLlmProvider(AppConfig config, Env env) {
-  switch (config.llm.provider) {
+LlmProvider createLlmProvider(AppConfig config, Env env) =>
+    _provider(config.llm.provider, config, env,
+        claudeModel: config.llm.claudeModel,
+        ollamaModel: config.llm.ollamaModel);
+
+/// The backend that judges the facts, which is deliberately not the one that
+/// wrote the text. Null when fact checking is switched off.
+LlmProvider? createFactCheckProvider(AppConfig config, Env env) {
+  if (!config.factCheck.enabled) return null;
+  return _provider(config.factCheck.provider, config, env,
+      claudeModel: config.factCheck.claudeModel,
+      ollamaModel: config.factCheck.ollamaModel);
+}
+
+LlmProvider _provider(
+  String name,
+  AppConfig config,
+  Env env, {
+  required String claudeModel,
+  required String ollamaModel,
+}) {
+  switch (name) {
     case 'claude':
       return ClaudeProvider(
-        model: config.llm.claudeModel,
+        model: claudeModel,
         effort: config.llm.effort,
         timeout: config.network.timeout,
         env: env,
       );
     case 'ollama':
       return OllamaProvider(
-        model: config.llm.ollamaModel,
+        model: ollamaModel,
         host: config.llm.ollamaHost,
         timeout: config.network.timeout,
       );
     case 'mock':
       return MockProvider();
     default:
-      throw ConfigException('Unknown llm.provider "${config.llm.provider}"');
+      throw ConfigException('Unknown provider "$name"');
   }
 }

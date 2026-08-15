@@ -10,6 +10,7 @@ import '../core/logger.dart';
 import '../core/paths.dart';
 import '../core/retry.dart';
 import '../ideas/idea_generator.dart';
+import '../facts/fact_checker.dart';
 import '../ideas/idea_selector.dart';
 import '../ideas/topic_history.dart';
 import '../llm/llm_factory.dart';
@@ -181,7 +182,8 @@ class Runner {
         await _runIdeasStage(config, llm, log, force: args.flag('force'));
       }
       if (runAll || onlyScripts) {
-        await _runScriptsStage(config, llm, log, force: args.flag('force'));
+        await _runScriptsStage(config, llm, env, log,
+            force: args.flag('force'));
       }
       if (runAll || onlyMetadata) {
         await _runMetadataStage(config, llm, log);
@@ -403,6 +405,7 @@ class Runner {
   Future<void> _runScriptsStage(
     AppConfig config,
     LlmProvider llm,
+    Env env,
     Logger log, {
     required bool force,
   }) async {
@@ -432,11 +435,24 @@ class Runner {
             '${missing.length} to generate.');
       }
 
-      final result = await ScriptGenerator(
-        config: config,
-        llm: llm,
-        log: log,
-      ).generate(missing);
+      final checkerLlm = createFactCheckProvider(config, env);
+      if (checkerLlm != null) {
+        log.info('Fact checking with ${checkerLlm.displayName}.');
+      }
+
+      final ScriptGenerationResult result;
+      try {
+        result = await ScriptGenerator(
+          config: config,
+          llm: llm,
+          log: log,
+          factChecker: checkerLlm == null
+              ? null
+              : FactChecker(llm: checkerLlm, log: log),
+        ).generate(missing);
+      } finally {
+        checkerLlm?.close();
+      }
 
       for (final script in result.scripts) {
         existing[script.ideaId] = script;
@@ -868,6 +884,14 @@ class Runner {
       );
     }
 
+    // Carried over from the fact check so the reviewer is told what to listen
+    // for. Missing scripts.json is not fatal here: the videos still exist and
+    // can still be judged, just without the hints.
+    final scriptConcerns = {
+      for (final script in _loadScriptsForRender())
+        if (script.concerns.isNotEmpty) script.id: script.concerns,
+    };
+
     final ffmpeg = await Ffmpeg.resolve();
     final items = <ReviewItem>[];
 
@@ -883,6 +907,7 @@ class Runner {
         description: entry.descriptionForUpload,
         videoPath: path,
         seconds: await ffmpeg.probeDuration(path),
+        concerns: scriptConcerns[entry.scriptId] ?? const [],
       ));
     }
 

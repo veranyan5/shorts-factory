@@ -14,6 +14,7 @@ class AppConfig {
     required this.scripts,
     required this.voice,
     required this.footage,
+    required this.factCheck,
     required this.render,
     required this.llm,
     required this.network,
@@ -32,6 +33,7 @@ class AppConfig {
   final ScriptsConfig scripts;
   final VoiceConfig voice;
   final FootageConfig footage;
+  final FactCheckConfig factCheck;
   final RenderConfig render;
   final LlmConfig llm;
   final NetworkConfig network;
@@ -56,6 +58,7 @@ class AppConfig {
     final scriptsNode = _asMap(root['scripts']);
     final voiceNode = _asMap(root['voice']);
     final footageNode = _asMap(root['footage']);
+    final factNode = _asMap(root['fact_check']);
     final renderNode = _asMap(root['render']);
     final musicNode = _asMap(root['music']);
     final llmNode = _asMap(root['llm']);
@@ -112,6 +115,12 @@ class AppConfig {
         llmSelection: _bool(footageNode['llm_selection'], true),
         clipsPerQuery: _int(footageNode['clips_per_query'], 15),
         shortlistSize: _int(footageNode['shortlist_size'], 12),
+      ),
+      factCheck: FactCheckConfig(
+        enabled: _bool(factNode['enabled'], true),
+        provider: _string(factNode['provider'], 'claude'),
+        claudeModel: _string(factNode['claude_model'], 'claude-haiku-4-5'),
+        ollamaModel: _string(factNode['ollama_model'], 'gemma3:12b'),
       ),
       render: RenderConfig(
         motion: _bool(renderNode['motion'], true),
@@ -224,6 +233,7 @@ class AppConfig {
           : ideas.copyWith(numberOfIdeas: numberOfIdeas),
       video: video,
       scripts: scripts,
+      factCheck: factCheck,
       voice: voiceProvider == null
           ? voice
           : voice.copyWith(provider: voiceProvider),
@@ -366,6 +376,31 @@ class FootageConfig {
 
   final int clipsPerQuery;
   final int shortlistSize;
+}
+
+/// Checking the facts in a finished narration.
+///
+/// Deliberately its own provider and model rather than reusing `llm`: a model
+/// asked to check its own work defends it, because the same gap in knowledge
+/// that produced the invented detail also makes it look correct on review.
+class FactCheckConfig {
+  FactCheckConfig({
+    required this.enabled,
+    required this.provider,
+    required this.claudeModel,
+    required this.ollamaModel,
+  });
+
+  final bool enabled;
+
+  /// `claude`, `ollama` or `mock`, independent of the writing provider.
+  final String provider;
+
+  /// Haiku by default: the cheapest model in the range, and checking a claim
+  /// is a far smaller job than inventing one.
+  final String claudeModel;
+
+  final String ollamaModel;
 }
 
 class VoiceConfig {

@@ -8,6 +8,30 @@ channel.
 
 
 
+
+## Fact checking
+
+A finished narration is checked claim by claim before anything is rendered, by
+a *different* model from the one that wrote it — a model asked to check its own
+work defends it, because the same gap in knowledge that produced the invented
+detail makes it look correct on review. Configured under `fact_check:`;
+Claude Haiku by default, since judging a claim is a far smaller job than
+inventing one.
+
+Each claim comes back as `supported`, `doubtful` or `contradicted`.
+
+A contradicted claim buys exactly one rewrite, with the checker's reason handed
+to the writer. Doubt alone does not: plenty of true statements cannot be
+confirmed from a model's own knowledge, and rewriting would not make them more
+confirmable — it would just churn every script.
+
+Whatever is still unconfirmed is carried into `--review` and printed above the
+approve/reject prompt, so the person approving knows what to listen for.
+
+This lowers the rate of invented facts. It does not eliminate them: a check
+without sources is still one model's opinion of another's. The review step
+remains the thing that actually decides.
+
 ## Not repeating yourself
 
 Every batch records its topic and the titles it selected in
