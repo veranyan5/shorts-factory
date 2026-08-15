@@ -984,13 +984,7 @@ class Runner {
   }
 
   void _writePublished(Map<int, PublishedVideo> videos) {
-    final ordered = videos.values.toList()
-      ..sort((a, b) => a.scriptId.compareTo(b.scriptId));
-    writeJsonFile(paths.publishedFile, {
-      'updated_at': DateTime.now().toIso8601String(),
-      'count': ordered.length,
-      'videos': ordered.map((v) => v.toJson()).toList(),
-    });
+    YoutubeUploader.save(paths.publishedFile, videos);
   }
 
   /// Locates a rendered video, allowing for files that were moved out of the

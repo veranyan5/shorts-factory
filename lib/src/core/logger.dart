@@ -5,11 +5,23 @@ enum LogLevel { debug, info, warn, error }
 /// Logs to stdout (colored) and, when [logFile] is set, appends to disk so a
 /// failed run can be diagnosed after the fact.
 class Logger {
-  Logger({this.minLevel = LogLevel.info, this.logFile, this.useColor = true});
+  Logger({
+    this.minLevel = LogLevel.info,
+    this.logFile,
+    this.useColor = true,
+    this.sink,
+  });
 
   final LogLevel minLevel;
   final File? logFile;
   final bool useColor;
+
+  /// Where lines go instead of stdout.
+  ///
+  /// A window has no terminal to fall back on, and the first puzzling error
+  /// would otherwise send the reader to one — which is the very thing a
+  /// window is meant to avoid.
+  final void Function(String line)? sink;
 
   static const _reset = '\x1B[0m';
   static const _colors = {
@@ -32,8 +44,17 @@ class Logger {
 
   /// Plain user-facing output — no level prefix, always shown.
   void say(String message) {
-    stdout.writeln(message);
+    _emit(message);
     _appendToFile(message);
+  }
+
+  void _emit(String line) {
+    final out = sink;
+    if (out != null) {
+      out(line);
+      return;
+    }
+    stdout.writeln(line);
   }
 
   void _write(LogLevel level, String message) {
@@ -44,9 +65,9 @@ class Logger {
     final plain = '[$timestamp] $label $message';
 
     if (useColor) {
-      stdout.writeln('${_colors[level]}[$timestamp] $label$_reset $message');
+      _emit('${_colors[level]}[$timestamp] $label$_reset $message');
     } else {
-      stdout.writeln(plain);
+      _emit(plain);
     }
     _appendToFile(plain);
   }

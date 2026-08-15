@@ -122,6 +122,9 @@ class BatchReader {
     return null;
   }
 
+  /// The publish metadata, keyed by script id.
+  Map<int, YoutubeMetadata> metadata() => _metadata();
+
   Map<int, YoutubeMetadata> _metadata() {
     final decoded = readJsonFile(paths.youtubeMetadataFile);
     if (decoded is! Map) return {};

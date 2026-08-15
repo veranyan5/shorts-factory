@@ -1,0 +1,241 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'batch_store.dart';
+import 'log_sink.dart';
+import 'publish_panel.dart';
+import 'review_panel.dart';
+import 'video_list.dart';
+
+/// One window: the batch on the left, the work on the right.
+///
+/// Paging through a uniform task is faster than steering between screens, so
+/// there is no navigation to speak of.
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key, required this.store, required this.logSink});
+
+  final BatchStore store;
+  final LogSink logSink;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+  bool _showPublish = false;
+  bool _showLog = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The CLI may have generated or rendered while the window was in the
+    // background; re-reading on return is cheaper than watching the disk.
+    if (state == AppLifecycleState.resumed) widget.store.refresh();
+  }
+
+  void _handleKey(KeyEvent event) {
+    if (event is! KeyDownEvent || _showPublish) return;
+    final selected = widget.store.selected;
+    if (selected == null) return;
+
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.keyA:
+        widget.store.decide(selected.scriptId, approved: true);
+      case LogicalKeyboardKey.keyR:
+        widget.store.decide(selected.scriptId, approved: false);
+      case LogicalKeyboardKey.keyS:
+        widget.store.skip();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: widget.store,
+      builder: (context, _) {
+        final store = widget.store;
+
+        return Scaffold(
+          body: KeyboardListener(
+            focusNode: FocusNode()..requestFocus(),
+            onKeyEvent: _handleKey,
+            child: Column(
+              children: [
+                _StatusStrip(
+                  store: store,
+                  showPublish: _showPublish,
+                  showLog: _showLog,
+                  onTogglePublish: () =>
+                      setState(() => _showPublish = !_showPublish),
+                  onToggleLog: () => setState(() => _showLog = !_showLog),
+                ),
+                Expanded(
+                  child: store.videos.isEmpty
+                      ? const _EmptyBatch()
+                      : Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            SizedBox(
+                              width: 320,
+                              child: VideoList(store: store),
+                            ),
+                            const VerticalDivider(width: 1),
+                            Expanded(
+                              child: _showPublish
+                                  ? PublishPanel(store: store)
+                                  : ReviewPanel(store: store),
+                            ),
+                          ],
+                        ),
+                ),
+                if (_showLog) _LogPanel(sink: widget.logSink),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _StatusStrip extends StatelessWidget {
+  const _StatusStrip({
+    required this.store,
+    required this.showPublish,
+    required this.showLog,
+    required this.onTogglePublish,
+    required this.onToggleLog,
+  });
+
+  final BatchStore store;
+  final bool showPublish;
+  final bool showLog;
+  final VoidCallback onTogglePublish;
+  final VoidCallback onToggleLog;
+
+  @override
+  Widget build(BuildContext context) {
+    final pending = store.pendingUpload.length;
+
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                store.topic.isEmpty ? 'No batch' : store.topic,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+            _Stat('${store.approvedCount}/${store.videos.length} approved'),
+            _Stat('${store.undecidedCount} to watch'),
+            _Stat('${store.uploadedToday} uploaded today'),
+            const SizedBox(width: 12),
+            IconButton(
+              tooltip: 'Refresh',
+              onPressed: store.refresh,
+              icon: const Icon(Icons.refresh),
+            ),
+            IconButton(
+              tooltip: showLog ? 'Hide log' : 'Show log',
+              onPressed: onToggleLog,
+              icon: const Icon(Icons.subject),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.icon(
+              onPressed: onTogglePublish,
+              icon: Icon(showPublish ? Icons.visibility : Icons.upload),
+              label: Text(showPublish ? 'Review' : 'Publish ($pending)'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Stat extends StatelessWidget {
+  const _Stat(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(left: 18),
+        child: Text(text, style: Theme.of(context).textTheme.bodySmall),
+      );
+}
+
+class _EmptyBatch extends StatelessWidget {
+  const _EmptyBatch();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Nothing rendered yet',
+                style: Theme.of(context).textTheme.headlineSmall),
+            const SizedBox(height: 12),
+            const Text('Produce a batch in the terminal, then refresh:'),
+            const SizedBox(height: 12),
+            const SelectableText(
+              'dart run :shorts_factory --generate-ideas\n'
+              'dart run :shorts_factory --generate-scripts\n'
+              'dart run :shorts_factory --generate-metadata\n'
+              'dart run :shorts_factory --check-footage\n'
+              'dart run :shorts_factory --make-video --all',
+              style: TextStyle(fontFamily: 'Menlo', fontSize: 12, height: 1.6),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LogPanel extends StatelessWidget {
+  const _LogPanel({required this.sink});
+
+  final LogSink sink;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 180,
+      child: Material(
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
+        child: AnimatedBuilder(
+          animation: sink,
+          builder: (context, _) => ListView.builder(
+            reverse: true,
+            padding: const EdgeInsets.all(12),
+            itemCount: sink.lines.length,
+            itemBuilder: (context, i) => SelectableText(
+              sink.lines[sink.lines.length - 1 - i],
+              style: const TextStyle(fontFamily: 'Menlo', fontSize: 11),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

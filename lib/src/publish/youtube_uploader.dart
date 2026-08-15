@@ -243,6 +243,24 @@ class YoutubeUploader {
     }
   }
 
+  /// Writes the batch's publish log.
+  ///
+  /// Shared by the terminal and the app for the same reason as the approvals
+  /// file: two writers must agree on its shape, and one function is the only
+  /// way to be sure of that.
+  static void save(String path, Map<int, PublishedVideo> videos) {
+    final ordered = videos.values.toList()
+      ..sort((a, b) => a.scriptId.compareTo(b.scriptId));
+
+    final file = File(path);
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(const JsonEncoder.withIndent('  ').convert({
+      'updated_at': DateTime.now().toIso8601String(),
+      'count': ordered.length,
+      'videos': ordered.map((v) => v.toJson()).toList(),
+    }));
+  }
+
   /// Every upload ever made, oldest first.
   ///
   /// A list, not a map: script ids restart at 1 in every batch, so keying by

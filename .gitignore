@@ -16,3 +16,8 @@ output/
 tool/kokoro-env/
 .DS_Store
 .claude/settings.local.json
+
+# Flutter build output and generated platform scaffolding
+app/build/
+app/.dart_tool/
+app/pubspec.lock
