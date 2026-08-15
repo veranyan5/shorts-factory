@@ -15,6 +15,15 @@
       "deviceId": "macos"
     },
     {
+      "name": "App (release)",
+      "request": "launch",
+      "type": "dart",
+      "program": "app/lib/main.dart",
+      "cwd": "app",
+      "deviceId": "macos",
+      "flutterMode": "release"
+    },
+    {
       "name": "App (profile)",
       "request": "launch",
       "type": "dart",
@@ -28,49 +37,66 @@
       "request": "launch",
       "type": "dart",
       "program": "bin/shorts_factory.dart",
-      "args": ["--generate-ideas"]
+      "args": [
+        "--generate-ideas"
+      ]
     },
     {
       "name": "Pipeline: scripts",
       "request": "launch",
       "type": "dart",
       "program": "bin/shorts_factory.dart",
-      "args": ["--generate-scripts"]
+      "args": [
+        "--generate-scripts"
+      ]
     },
     {
       "name": "Pipeline: metadata",
       "request": "launch",
       "type": "dart",
       "program": "bin/shorts_factory.dart",
-      "args": ["--generate-metadata"]
+      "args": [
+        "--generate-metadata"
+      ]
     },
     {
       "name": "Pipeline: check footage",
       "request": "launch",
       "type": "dart",
       "program": "bin/shorts_factory.dart",
-      "args": ["--check-footage"]
+      "args": [
+        "--check-footage"
+      ]
     },
     {
       "name": "Pipeline: render all",
       "request": "launch",
       "type": "dart",
       "program": "bin/shorts_factory.dart",
-      "args": ["--make-video", "--all"]
+      "args": [
+        "--make-video",
+        "--all"
+      ]
     },
     {
       "name": "Pipeline: publish (private)",
       "request": "launch",
       "type": "dart",
       "program": "bin/shorts_factory.dart",
-      "args": ["--publish", "--privacy", "private"]
+      "args": [
+        "--publish",
+        "--privacy",
+        "private"
+      ]
     },
     {
       "name": "Pipeline: status",
       "request": "launch",
       "type": "dart",
       "program": "bin/shorts_factory.dart",
-      "args": ["--status"]
+      "args": [
+        "--status"
+      ]
     },
     {
       // Costs nothing and touches no network: for exercising the pipeline's
@@ -79,7 +105,11 @@
       "request": "launch",
       "type": "dart",
       "program": "bin/shorts_factory.dart",
-      "args": ["--generate-ideas", "--provider", "mock"]
+      "args": [
+        "--generate-ideas",
+        "--provider",
+        "mock"
+      ]
     }
   ]
 }
