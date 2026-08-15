@@ -8,6 +8,7 @@ import '../core/paths.dart';
 import '../core/retry.dart';
 import '../footage/clip_scorer.dart';
 import '../footage/clip_selector.dart';
+import '../footage/pixabay_client.dart';
 import '../footage/pexels_client.dart';
 import '../models/script.dart';
 import '../voice/tts_provider.dart';
@@ -28,10 +29,16 @@ class ShortBuilder {
     required this.log,
     required this.render,
     this.selector,
+    this.pixabay,
   });
 
   final ProjectPaths paths;
   final PexelsClient pexels;
+
+  /// A second library, searched alongside Pexels. Optional: without a key the
+  /// pipeline works exactly as before, just with fewer candidates to choose
+  /// between.
+  final PixabayClient? pixabay;
   final TtsProvider tts;
   final Ffmpeg ffmpeg;
   final Logger log;
@@ -49,7 +56,9 @@ class ShortBuilder {
 
     // A clip reused across two scenes reads as a mistake, so each one is
     // claimed for the scene that picks it.
-    final usedClipIds = <int>{};
+    // Keyed by provider and id together: ids restart per library, so two
+    // different videos can share a number.
+    final usedClipIds = <String>{};
 
     for (final scene in script.scenes) {
       log.info('Scene ${scene.index + 1}/${script.scenes.length}: '
@@ -155,26 +164,41 @@ class ShortBuilder {
   Future<String?> _fetchClip(
     Scene scene, {
     required double neededSeconds,
-    required Set<int> usedClipIds,
+    required Set<String> usedClipIds,
   }) async {
     final candidates = <ScoredClip>[];
 
     for (final query in scene.searchQueries) {
-      final List<StockClip> found;
+      final found = <StockClip>[];
+
+      // One library failing must not cost the scene the other one's results.
       try {
-        found = await withRetry(
+        found.addAll(await withRetry(
           () => pexels.search(query, perPage: 15),
           maxAttempts: 3,
           log: log,
           label: 'pexels "$query"',
-        );
+        ));
       } on PermanentFailure catch (e) {
-        log.warn('Search failed for "$query": ${e.message}');
-        continue;
+        log.warn('Pexels search failed for "$query": ${e.message}');
+      }
+
+      final second = pixabay;
+      if (second != null) {
+        try {
+          found.addAll(await withRetry(
+            () => second.search(query, perPage: 15),
+            maxAttempts: 3,
+            log: log,
+            label: 'pixabay "$query"',
+          ));
+        } on PermanentFailure catch (e) {
+          log.warn('Pixabay search failed for "$query": ${e.message}');
+        }
       }
 
       for (final clip in found) {
-        if (usedClipIds.contains(clip.id)) continue;
+        if (usedClipIds.contains(clip.key)) continue;
         candidates.add(ScoredClip(
           clip: clip,
           query: query,
@@ -206,9 +230,12 @@ class ShortBuilder {
           '${best.score.toStringAsFixed(2)}).');
     }
 
-    final target = '${paths.footageDir}/pexels_${best.clip.id}.mp4';
+    final target =
+        '${paths.footageDir}/${best.clip.source}_${best.clip.id}.mp4';
     try {
       await withRetry(
+        // Downloading is a plain GET of the clip URL, so whichever client is
+        // to hand can fetch either library's file.
         () => pexels.download(best.clip, target),
         maxAttempts: 3,
         log: log,
@@ -219,7 +246,7 @@ class ShortBuilder {
       return null;
     }
 
-    usedClipIds.add(best.clip.id);
+    usedClipIds.add(best.clip.key);
     log.debug('Scene ${scene.index}: "${best.query}" -> ${best.clip.slug} '
         '(score ${best.score.toStringAsFixed(2)}, '
         '${best.clip.durationSeconds}s)');

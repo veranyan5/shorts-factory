@@ -9,6 +9,22 @@ channel.
 
 
 
+
+## Two stock libraries
+
+Footage is searched on Pexels and Pixabay together, and the candidates are
+scored as one pool. A scene only gets a clip that matches what it says if such
+a clip exists somewhere, so searching two libraries for the price of one extra
+request is the cheapest available improvement to relevance.
+
+Pixabay also returns real keywords per clip. Pexels leaves only a page URL to
+guess from, so its candidates are scored on whatever words survived in a slug;
+Pixabay's are scored on what the footage actually shows.
+
+`PIXABAY_API_KEY` is free and optional — without it the pipeline runs on
+Pexels alone, just with fewer candidates. Either library failing mid-run costs
+only its own results, never the other's.
+
 ## Fact checking
 
 A finished narration is checked claim by claim before anything is rendered, by

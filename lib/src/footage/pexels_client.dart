@@ -14,6 +14,8 @@ class StockClip {
     required this.width,
     required this.height,
     required this.durationSeconds,
+    this.keywords = '',
+    this.source = 'pexels',
   });
 
   final int id;
@@ -29,11 +31,29 @@ class StockClip {
   final int height;
   final int durationSeconds;
 
+  /// Keywords describing the footage, when the provider supplies them.
+  ///
+  /// Pexels does not, which is why [slug] falls back to digging them out of
+  /// the page URL. Pixabay returns real tags, and those describe the footage
+  /// far better than a URL ever does.
+  final String keywords;
+
+  /// Which library the clip came from. Ids restart per provider, so this has
+  /// to travel with the clip or two different videos collide on one number.
+  final String source;
+
   /// Vertical clips need no cropping; horizontal ones lose most of the frame.
   bool get isPortrait => height > width;
 
+  /// Identifies a clip across providers.
+  String get key => '$source:$id';
+
+  /// The text that relevance is scored against.
+  ///
   /// e.g. "person-walking-on-suspended-bridge-outdoors-35883343".
   String get slug {
+    if (keywords.isNotEmpty) return keywords;
+
     final segments = pageUrl.split('/').where((s) => s.isNotEmpty);
     if (segments.isEmpty) return '';
     // Trailing numeric id carries no meaning.

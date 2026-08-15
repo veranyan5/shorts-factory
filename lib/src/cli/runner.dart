@@ -17,6 +17,7 @@ import '../llm/llm_factory.dart';
 import '../llm/llm_provider.dart';
 import '../footage/clip_selector.dart';
 import '../footage/pexels_client.dart';
+import '../footage/pixabay_client.dart';
 import '../models/idea.dart';
 import '../models/script.dart';
 import '../models/youtube_metadata.dart';
@@ -1028,6 +1029,16 @@ class Runner {
       ),
     );
 
+    // A second stock library, searched alongside Pexels. Optional on purpose:
+    // one library missing a key must not stop the batch, it just narrows the
+    // pool of candidates.
+    final pixabayKey = env['PIXABAY_API_KEY'] ?? '';
+    final pixabay =
+        pixabayKey.isEmpty ? null : PixabayClient(apiKey: pixabayKey);
+    if (pixabay == null) {
+      log.info('No PIXABAY_API_KEY — searching Pexels only.');
+    }
+
     // Only built when footage selection needs it — rendering otherwise runs
     // with no API key at all.
     LlmProvider? llm;
@@ -1061,6 +1072,7 @@ class Runner {
         log: log,
         render: config.render,
         selector: selector,
+        pixabay: pixabay,
       );
 
       // Titles come from the metadata stage, so a rendered file is named the
@@ -1105,6 +1117,7 @@ class Runner {
           'when you publish).');
     } finally {
       pexels.close();
+      pixabay?.close();
       tts.close();
       llm?.close();
     }

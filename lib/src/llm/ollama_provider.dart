@@ -24,6 +24,10 @@ class OllamaProvider implements LlmProvider {
   final Duration timeout;
   final http.Client _http;
 
+  /// Room for the system prompt, the schema and the request on top of the
+  /// answer itself.
+  static const _promptHeadroom = 4096;
+
   @override
   String get id => 'ollama';
 
@@ -64,7 +68,15 @@ class OllamaProvider implements LlmProvider {
       'stream': false,
       // Ollama accepts a JSON Schema here and constrains decoding to it.
       'format': request.jsonSchema,
-      'options': {'num_predict': request.maxTokens},
+      'options': {
+        'num_predict': request.maxTokens,
+        // Ollama defaults to a 4096-token window regardless of what is asked
+        // of it. A longer answer than the window holds is truncated in
+        // silence, which surfaces as half a JSON document rather than as an
+        // error — so the window is stated per request instead of being left
+        // to however the server happened to be started.
+        'num_ctx': request.maxTokens + _promptHeadroom,
+      },
       'messages': [
         {'role': 'system', 'content': request.system},
         {'role': 'user', 'content': request.prompt},

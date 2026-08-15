@@ -1,7 +1,7 @@
 # Shorts Factory configuration.
 # Change the topic here — never in the source code.
 
-topic: "Interesting facts about tigers"
+topic: "Why familiar English words and phrases mean what they do"
 language: "English"
 
 # Who the video is for. Ad rates follow the viewer's country, not the
@@ -95,7 +95,7 @@ voice:
 fact_check:
   enabled: true
   provider: "claude"            # claude | ollama | mock — independent of llm.provider
-  claude_model: "claude-haiku-4-5"
+  claude_model: "claude-sonnet-5"
   ollama_model: "gemma3:12b"
 
 llm:
@@ -103,11 +103,11 @@ llm:
   # "ollama"  -> local model     (FREE, needs `brew install ollama`)
   # "mock"    -> fake data       (FREE, no network — for testing the pipeline)
   provider: "claude"
-  claude_model: "claude-opus-5"
+  claude_model: "claude-haiku-4-5"
   # Cheaper alternatives: "claude-sonnet-5" ($3/$15), "claude-haiku-4-5" ($1/$5 per Mtok).
-  ollama_model: "llama3.1:8b"
+  ollama_model: "gemma3:12b"
   ollama_host: "http://localhost:11434"
-  max_tokens: 16000
+  max_tokens: 8000
   effort: "low" # low | medium | high | xhigh | max — controls thinking depth and cost
 
 network:
