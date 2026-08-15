@@ -5,6 +5,7 @@ import 'package:shorts_factory/shorts_factory.dart';
 import 'batch_store.dart';
 import 'home_screen.dart';
 import 'log_sink.dart';
+import 'pipeline_runner.dart';
 import 'project_root.dart';
 
 void main() {
@@ -50,6 +51,7 @@ class _Loaded extends StatefulWidget {
 class _LoadedState extends State<_Loaded> {
   late final LogSink _logSink;
   late final BatchStore _store;
+  late final PipelineRunner _runner;
 
   @override
   void initState() {
@@ -59,18 +61,26 @@ class _LoadedState extends State<_Loaded> {
       projectRoot: widget.projectRoot,
       log: Logger(useColor: false, sink: _logSink.write),
     )..refresh();
+    _runner = PipelineRunner(
+      projectRoot: widget.projectRoot,
+      logSink: _logSink,
+    );
   }
 
   @override
   void dispose() {
     _store.dispose();
+    _runner.dispose();
     _logSink.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) =>
-      HomeScreen(store: _store, logSink: _logSink);
+  Widget build(BuildContext context) => HomeScreen(
+        store: _store,
+        logSink: _logSink,
+        runner: _runner,
+      );
 }
 
 /// Shown when the app cannot tell which project it belongs to.

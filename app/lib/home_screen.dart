@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import 'batch_store.dart';
 import 'log_sink.dart';
+import 'pipeline_bar.dart';
+import 'pipeline_runner.dart';
 import 'publish_panel.dart';
 import 'review_panel.dart';
 import 'video_list.dart';
@@ -12,10 +14,16 @@ import 'video_list.dart';
 /// Paging through a uniform task is faster than steering between screens, so
 /// there is no navigation to speak of.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.store, required this.logSink});
+  const HomeScreen({
+    super.key,
+    required this.store,
+    required this.logSink,
+    required this.runner,
+  });
 
   final BatchStore store;
   final LogSink logSink;
+  final PipelineRunner runner;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -23,7 +31,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _showPublish = false;
-  bool _showLog = false;
+  bool _showLog = true;
 
   @override
   void initState() {
@@ -72,6 +80,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             onKeyEvent: _handleKey,
             child: Column(
               children: [
+                AnimatedBuilder(
+                  animation: widget.runner,
+                  builder: (context, _) => PipelineBar(
+                    runner: widget.runner,
+                    onFinished: widget.store.refresh,
+                  ),
+                ),
                 _StatusStrip(
                   store: store,
                   showPublish: _showPublish,
@@ -195,15 +210,10 @@ class _EmptyBatch extends StatelessWidget {
             Text('Nothing rendered yet',
                 style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 12),
-            const Text('Produce a batch in the terminal, then refresh:'),
-            const SizedBox(height: 12),
-            const SelectableText(
-              'dart run :shorts_factory --generate-ideas\n'
-              'dart run :shorts_factory --generate-scripts\n'
-              'dart run :shorts_factory --generate-metadata\n'
-              'dart run :shorts_factory --check-footage\n'
-              'dart run :shorts_factory --make-video --all',
-              style: TextStyle(fontFamily: 'Menlo', fontSize: 12, height: 1.6),
+            const Text(
+              'Type a topic above and press "Make a batch". Each stage can '
+              'also be run on its own, which is what you want when one of '
+              'them needs repeating.',
             ),
           ],
         ),
