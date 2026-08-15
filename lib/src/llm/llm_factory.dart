@@ -12,6 +12,18 @@ LlmProvider createLlmProvider(AppConfig config, Env env) =>
         claudeModel: config.llm.claudeModel,
         ollamaModel: config.llm.ollamaModel);
 
+/// The backend that picks stock clips.
+///
+/// The most frequent call in a run and the least demanding one, so it is
+/// worth being able to send it somewhere cheaper than the writer.
+LlmProvider createFootageProvider(AppConfig config, Env env) => _provider(
+      config.footage.provider,
+      config,
+      env,
+      claudeModel: config.footage.claudeModel,
+      ollamaModel: config.footage.ollamaModel,
+    );
+
 /// The backend that judges the facts, which is deliberately not the one that
 /// wrote the text. Null when fact checking is switched off.
 LlmProvider? createFactCheckProvider(AppConfig config, Env env) {

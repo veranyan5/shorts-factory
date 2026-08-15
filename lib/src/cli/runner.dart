@@ -777,8 +777,9 @@ class Runner {
     LlmProvider? llm;
     LlmClipSelector? selector;
     if (config.footage.llmSelection) {
-      llm = createLlmProvider(config, env);
+      llm = createFootageProvider(config, env);
       await llm.ensureReady();
+      log.info('Choosing footage with ${llm.displayName}.');
       selector = LlmClipSelector(
         llm: llm,
         log: log,
@@ -1172,8 +1173,9 @@ class Runner {
     LlmProvider? llm;
     LlmClipSelector? selector;
     if (config.footage.llmSelection) {
-      llm = createLlmProvider(config, env);
+      llm = createFootageProvider(config, env);
       await llm.ensureReady();
+      log.info('Choosing footage with ${llm.displayName}.');
       selector = LlmClipSelector(
         llm: llm,
         log: log,

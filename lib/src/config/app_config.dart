@@ -116,6 +116,15 @@ class AppConfig {
         clipsPerQuery: _int(footageNode['clips_per_query'], 15),
         shortlistSize: _int(footageNode['shortlist_size'], 12),
         maxWeakScenes: _int(footageNode['max_weak_scenes'], 1),
+        // Falls back to whatever writes the scripts, so leaving the key out
+        // keeps the behaviour a run had before this option existed.
+        provider: _string(
+          footageNode['provider'],
+          _string(llmNode['provider'], 'claude'),
+        ),
+        claudeModel:
+            _string(footageNode['claude_model'], 'claude-haiku-4-5'),
+        ollamaModel: _string(footageNode['ollama_model'], 'gemma3:12b'),
       ),
       factCheck: FactCheckConfig(
         enabled: _bool(factNode['enabled'], true),
@@ -369,6 +378,9 @@ class FootageConfig {
     required this.clipsPerQuery,
     required this.shortlistSize,
     required this.maxWeakScenes,
+    required this.provider,
+    required this.claudeModel,
+    required this.ollamaModel,
   });
 
   /// Let the model re-rank the shortlist. Off falls back to word overlap,
@@ -387,6 +399,17 @@ class FootageConfig {
   /// produces a video with nothing to look at, so it is cheaper to find out
   /// from the search results and move on to the next idea.
   final int maxWeakScenes;
+
+  /// Which backend picks the clip, independent of the one writing scripts.
+  ///
+  /// This is the most frequent model call in the pipeline — one per scene,
+  /// dozens per batch — and the easiest: choose between twelve descriptions.
+  /// Paying a writing-grade model for it is the single largest avoidable
+  /// cost in a run.
+  final String provider;
+
+  final String claudeModel;
+  final String ollamaModel;
 }
 
 /// Checking the facts in a finished narration.

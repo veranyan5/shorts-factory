@@ -126,6 +126,9 @@ AppConfig _config() => AppConfig(
         clipsPerQuery: 15,
         shortlistSize: 12,
         maxWeakScenes: 1,
+        provider: 'mock',
+        claudeModel: 'claude-haiku-4-5',
+        ollamaModel: 'gemma3:12b',
       ),
       render: RenderConfig(
         motion: true,

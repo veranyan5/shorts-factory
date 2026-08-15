@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -17,23 +20,63 @@ class ReviewPanel extends StatefulWidget {
 class _ReviewPanelState extends State<ReviewPanel> {
   late final Player _player = Player();
   late final VideoController _controller = VideoController(_player);
+
   String? _openPath;
+  String? _wantedPath;
+  bool _opening = false;
+  bool _disposed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.addListener(_onStoreChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onStoreChanged());
+  }
 
   @override
   void dispose() {
+    _disposed = true;
+    widget.store.removeListener(_onStoreChanged);
     _player.dispose();
     super.dispose();
   }
 
-  void _syncPlayer() {
+  void _onStoreChanged() {
     final path = widget.store.selected?.videoPath;
-    if (path == _openPath) return;
+    if (path == _wantedPath) return;
 
-    _openPath = path;
-    if (path == null) {
-      _player.stop();
-    } else {
-      _player.open(Media(path));
+    _wantedPath = path;
+    unawaited(_applyWantedPath());
+  }
+
+  /// Opens whatever is currently selected, one open at a time.
+  ///
+  /// Two things caused a hard crash inside mpv before this. Opening from
+  /// build() meant a file could be loaded in the middle of painting a frame,
+  /// and clicking quickly down the list started a second open while the first
+  /// was still setting up its stream. Both are avoided by opening off the
+  /// frame and by refusing to start an open while one is in flight — the loop
+  /// below picks up whatever the selection became meanwhile.
+  Future<void> _applyWantedPath() async {
+    if (_opening) return;
+    _opening = true;
+
+    try {
+      while (!_disposed && _wantedPath != _openPath) {
+        final target = _wantedPath;
+        _openPath = target;
+
+        if (target == null) {
+          await _player.stop();
+        } else if (File(target).existsSync()) {
+          await _player.open(Media(target), play: false);
+        }
+      }
+    } on Object catch (error) {
+      // A file the player cannot read must not take the window down with it.
+      debugPrint('Could not open $_openPath: $error');
+    } finally {
+      _opening = false;
     }
   }
 
@@ -43,10 +86,6 @@ class _ReviewPanelState extends State<ReviewPanel> {
     if (video == null) {
       return const Center(child: Text('Select a video'));
     }
-
-    // Opening happens during build because the selection is what drives it;
-    // the guard above makes it a no-op unless the selection actually changed.
-    _syncPlayer();
 
     return LayoutBuilder(
       builder: (context, constraints) {

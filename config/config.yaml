@@ -66,6 +66,13 @@ footage:
   # cannot tell "weaving textile" from "weaving vines" — same words, wrong
   # footage. Costs one small LLM call per scene.
   llm_selection: true
+  # Which model picks the clip. This is the most frequent call in a run — one
+  # per scene, dozens per batch — and the least demanding: choose between
+  # twelve descriptions. Left unset it follows llm.provider, which is the most
+  # expensive way to answer the easiest question in the pipeline.
+  provider: "ollama"
+  claude_model: "claude-haiku-4-5"
+  ollama_model: "gemma3:12b"
   clips_per_query: 15    # candidates fetched per search query
   shortlist_size: 12     # candidates the model chooses between
   # Scenes allowed to go without matching footage before the script is
@@ -98,7 +105,9 @@ voice:
 # whatever survives is shown during --review.
 fact_check:
   enabled: true
-  provider: "claude"            # claude | ollama | mock — independent of llm.provider
+  # Local and free, and a genuinely independent judge: a different vendor
+  # entirely, rather than one Claude model reviewing another.
+  provider: "ollama"
   claude_model: "claude-sonnet-5"
   ollama_model: "gemma3:12b"
 
