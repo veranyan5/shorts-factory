@@ -68,6 +68,10 @@ footage:
   llm_selection: true
   clips_per_query: 15    # candidates fetched per search query
   shortlist_size: 12     # candidates the model chooses between
+  # Scenes allowed to go without matching footage before the script is
+  # dropped. Some subjects cannot be shown with stock video at all, and that
+  # is far cheaper to learn from the search results than from a finished file.
+  max_weak_scenes: 1
 
 voice:
   # "kokoro"     -> neural, runs locally (FREE, offline, no quota at all)

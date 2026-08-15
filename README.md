@@ -10,6 +10,26 @@ channel.
 
 
 
+
+## Checking footage before rendering
+
+```
+dart run :shorts_factory --check-footage
+```
+
+Rendering is the expensive step, and it is where an unshowable subject used to
+surface — after the fact, in a finished file with black or unrelated scenes.
+This stage searches for every scene first and writes `output/state/footage_plan.json`.
+
+A scene counts as weak when nothing was found, or when the model read every
+candidate and said none of them illustrates the line. Above
+`footage.max_weak_scenes`, the script is skipped by the render stage: some
+subjects cannot be shown with stock video at all, and that is far cheaper to
+learn from search results than from a rendered file.
+
+The render then uses the plan rather than searching again — so the footage that
+was judged is the footage that ships, and the API calls are not paid twice.
+
 ## Two stock libraries
 
 Footage is searched on Pexels and Pixabay together, and the candidates are

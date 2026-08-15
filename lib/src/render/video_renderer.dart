@@ -11,6 +11,7 @@ class RenderScene {
     required this.index,
     required this.voice,
     required this.clipPath,
+    this.clipStartSeconds = 0,
   });
 
   final int index;
@@ -19,6 +20,11 @@ class RenderScene {
   /// Downloaded stock footage. Null renders a black frame instead, so one
   /// failed search does not lose the whole video.
   final String? clipPath;
+
+  /// Where to start inside the clip, skipping any fade-in from black. Taken
+  /// from position zero, such a fade opens the scene on darkness and reads as
+  /// a video that failed to render.
+  final double clipStartSeconds;
 }
 
 /// Assembles scenes into a finished vertical MP4 with FFmpeg.
@@ -162,6 +168,10 @@ class VideoRenderer {
       '-y',
       if (clip != null) ...[
         '-stream_loop', '-1',
+        // Before -i so ffmpeg seeks the input rather than decoding and
+        // discarding, which also keeps the skipped part out of every loop.
+        if (scene.clipStartSeconds > 0)
+          ...['-ss', scene.clipStartSeconds.toStringAsFixed(3)],
         '-i', clip,
       ] else ...[
         '-f', 'lavfi',

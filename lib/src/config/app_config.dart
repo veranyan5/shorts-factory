@@ -115,6 +115,7 @@ class AppConfig {
         llmSelection: _bool(footageNode['llm_selection'], true),
         clipsPerQuery: _int(footageNode['clips_per_query'], 15),
         shortlistSize: _int(footageNode['shortlist_size'], 12),
+        maxWeakScenes: _int(footageNode['max_weak_scenes'], 1),
       ),
       factCheck: FactCheckConfig(
         enabled: _bool(factNode['enabled'], true),
@@ -367,6 +368,7 @@ class FootageConfig {
     required this.llmSelection,
     required this.clipsPerQuery,
     required this.shortlistSize,
+    required this.maxWeakScenes,
   });
 
   /// Let the model re-rank the shortlist. Off falls back to word overlap,
@@ -376,6 +378,15 @@ class FootageConfig {
 
   final int clipsPerQuery;
   final int shortlistSize;
+
+  /// How many scenes may go without matching footage before the script is not
+  /// worth rendering.
+  ///
+  /// Some topics simply cannot be shown with stock video — an abstract idea,
+  /// a historical event nobody filmed. Rendering those wastes minutes and
+  /// produces a video with nothing to look at, so it is cheaper to find out
+  /// from the search results and move on to the next idea.
+  final int maxWeakScenes;
 }
 
 /// Checking the facts in a finished narration.

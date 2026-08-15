@@ -32,6 +32,13 @@ class LlmClipSelector {
   /// Tokens spent choosing footage, so the cost shows up in the run summary.
   LlmUsage usage = const LlmUsage();
 
+  /// Whether the last call rejected every candidate.
+  ///
+  /// A rejection still returns a clip, because a black screen is worse than a
+  /// loose match — but the caller needs to know it happened to judge whether
+  /// the script is worth rendering at all.
+  bool lastRejectedAll = false;
+
   /// Returns the chosen clip, or null when the model rejects every candidate.
   ///
   /// Any failure falls back to [candidates] order, which is already sorted by
@@ -66,13 +73,20 @@ class LlmClipSelector {
 
     usage = usage + result.usage;
 
+    lastRejectedAll = false;
     final choice = (result.json['choice'] as num?)?.toInt();
     final reason = result.json['reason']?.toString() ?? '';
 
     if (choice == null || choice < 0) {
+      // The model is entitled to think none of the clips is good, but the
+      // caller answers an empty hand with a black screen — and a loosely
+      // related shot beats a black screen in a video about to be published.
+      // Every other failure path below already falls back; a deliberate
+      // rejection must not be the one case that ends up worse than a crash.
       log.warn('Scene ${scene.index}: model found nothing that fits '
-          '($reason).');
-      return null;
+          '($reason) — using the highest word-overlap clip instead.');
+      lastRejectedAll = true;
+      return shortlist.first;
     }
     if (choice >= shortlist.length) {
       log.warn('Scene ${scene.index}: model chose $choice, out of range — '

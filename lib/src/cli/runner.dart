@@ -17,6 +17,8 @@ import '../llm/llm_factory.dart';
 import '../llm/llm_provider.dart';
 import '../footage/clip_selector.dart';
 import '../footage/pexels_client.dart';
+import '../footage/footage_plan.dart';
+import '../footage/footage_scout.dart';
 import '../footage/pixabay_client.dart';
 import '../models/idea.dart';
 import '../models/script.dart';
@@ -100,6 +102,11 @@ class Runner {
       } finally {
         auth.close();
       }
+    }
+
+    if (args.flag('check-footage')) {
+      await _runFootageCheckStage(config, env, log);
+      return ExitCodes.ok;
     }
 
     if (args.flag('hand-off')) {
@@ -738,6 +745,138 @@ class Runner {
     log.say('Saved: ${paths.publishedFile}');
   }
 
+  /// Finds footage for every scene before a minute of encoding is spent.
+  ///
+  /// Rendering is the expensive step, and it is where an unshowable subject
+  /// has always surfaced — after the fact, in a finished file with black or
+  /// unrelated scenes. Searching first turns that into a cheap, early answer,
+  /// and the plan it writes is what the render then uses, so the footage that
+  /// was judged is the footage that appears.
+  Future<void> _runFootageCheckStage(
+    AppConfig config,
+    Env env,
+    Logger log,
+  ) async {
+    final scripts = _loadScriptsForRender();
+    if (scripts.isEmpty) {
+      throw PermanentFailure(
+        'No scripts to check. Run --generate-scripts first.',
+      );
+    }
+
+    final pexels = PexelsClient(
+      apiKey: env.require(
+        'PEXELS_API_KEY',
+        hint: 'get a free key at https://www.pexels.com/api/',
+      ),
+    );
+    final pixabayKey = env['PIXABAY_API_KEY'] ?? '';
+    final pixabay =
+        pixabayKey.isEmpty ? null : PixabayClient(apiKey: pixabayKey);
+
+    LlmProvider? llm;
+    LlmClipSelector? selector;
+    if (config.footage.llmSelection) {
+      llm = createLlmProvider(config, env);
+      await llm.ensureReady();
+      selector = LlmClipSelector(
+        llm: llm,
+        log: log,
+        maxTokens: config.llm.maxTokens,
+        shortlistSize: config.footage.shortlistSize,
+      );
+    }
+
+    final scout = FootageScout(
+      pexels: pexels,
+      log: log,
+      pixabay: pixabay,
+      selector: selector,
+    );
+
+    final plans = <ScriptPlan>[];
+    try {
+      for (var i = 0; i < scripts.length; i++) {
+        final script = scripts[i];
+        log.info('[${i + 1}/${scripts.length}] #${script.id} '
+            '"${script.title}"');
+
+        // Claimed per script, not per batch: two videos may legitimately use
+        // the same clip, but one video showing it twice reads as a mistake.
+        final used = <String>{};
+        final scenes = <ScenePlan>[];
+
+        for (final scene in script.scenes) {
+          // The voice has not been synthesized yet, so the estimate is what
+          // there is. It only feeds the "long enough" bonus in scoring, which
+          // a second either way does not change.
+          final needed = scene.estimatedEnd - scene.estimatedStart;
+          final found = await scout.find(
+            scene,
+            neededSeconds: needed <= 0 ? 5 : needed,
+            usedClipIds: used,
+          );
+
+          final chosen = found.clip;
+          if (chosen == null) {
+            scenes.add(ScenePlan.missing(scene.index));
+            continue;
+          }
+          used.add(chosen.clip.key);
+          scenes.add(ScenePlan(
+            sceneIndex: scene.index,
+            clipKey: chosen.clip.key,
+            clipUrl: chosen.clip.url,
+            slug: chosen.clip.slug,
+            // A rejection means the model read every candidate and said none
+            // illustrates the line. Something is still shown, but the scene
+            // is not really covered, and scoring it as covered would hide
+            // exactly what this stage exists to find.
+            score: found.modelRejected ? 0 : chosen.score,
+          ));
+        }
+
+        plans.add(ScriptPlan(scriptId: script.id, scenes: scenes));
+      }
+    } finally {
+      pexels.close();
+      pixabay?.close();
+      llm?.close();
+    }
+
+    FootagePlan(plans).save(paths.footagePlanFile);
+
+    final limit = config.footage.maxWeakScenes;
+    final renderable =
+        plans.where((p) => p.isRenderable(maxWeakScenes: limit)).toList();
+    final dropped =
+        plans.where((p) => !p.isRenderable(maxWeakScenes: limit)).toList();
+
+    log.say('');
+    log.say('${renderable.length} of ${plans.length} script(s) can be shown.');
+    for (final plan in plans) {
+      final title = scripts
+          .firstWhere((s) => s.id == plan.scriptId,
+              orElse: () => scripts.first)
+          .title;
+      final weak = plan.weakScenes;
+      final mark = weak.length <= limit ? ' ' : '!';
+      log.say('  $mark #${plan.scriptId}  ${weak.length}/${plan.scenes.length}'
+          ' weak scene(s)  $title');
+    }
+
+    if (dropped.isNotEmpty) {
+      log.say('');
+      log.say('These cannot be illustrated with stock footage. Drop them and '
+          'render the rest:');
+      log.say('  dart run :shorts_factory --make-video --all');
+      log.say('Scripts marked ! are skipped automatically.');
+    }
+
+    log.say('');
+    log.say('Saved: ${paths.footagePlanFile}');
+  }
+
   /// Feeds the upload form one field at a time and records what went up.
   Future<void> _runHandoffStage(Logger log, {String? videoDir}) async {
     final metadata = _loadExistingMetadata();
@@ -1071,8 +1210,12 @@ class Runner {
         ffmpeg: ffmpeg,
         log: log,
         render: config.render,
-        selector: selector,
-        pixabay: pixabay,
+        scout: FootageScout(
+          pexels: pexels,
+          log: log,
+          pixabay: pixabay,
+          selector: selector,
+        ),
       );
 
       // Titles come from the metadata stage, so a rendered file is named the
@@ -1080,8 +1223,22 @@ class Runner {
       final titles = _loadExistingMetadata()
           .map((id, entry) => MapEntry(id, entry.title));
 
+      // Written by --check-footage. Absent means the check was never run, and
+      // rendering searches for itself exactly as it always did.
+      final footagePlan = FootagePlan.load(paths.footagePlanFile);
+      final weakLimit = config.footage.maxWeakScenes;
+
       for (var i = 0; i < queue.length; i++) {
         final script = queue[i];
+        final plan = footagePlan.forScript(script.id);
+
+        if (plan != null && !plan.isRenderable(maxWeakScenes: weakLimit)) {
+          log.warn('#${script.id} skipped: ${plan.weakScenes.length} scene(s) '
+              'have no matching footage. Nothing worth rendering here.');
+          failed[script.id] = 'no usable footage for scenes '
+              '${plan.weakScenes.join(", ")}';
+          continue;
+        }
         if (queue.length > 1) {
           log.say('');
           log.info('[${i + 1}/${queue.length}] #${script.id} '
@@ -1091,6 +1248,7 @@ class Runner {
           rendered.add(await builder.build(
             script,
             publishTitle: titles[script.id],
+            plan: plan,
           ));
         } on PermanentFailure catch (e) {
           // One bad script must not cost the whole batch.
@@ -1254,6 +1412,12 @@ class Runner {
         'generate-metadata',
         negatable: false,
         help: 'Write YouTube titles, descriptions and hashtags.',
+      )
+      ..addFlag(
+        'check-footage',
+        negatable: false,
+        help: 'Find footage for every scene before rendering, and drop '
+            'scripts that cannot be illustrated.',
       )
       ..addFlag(
         'hand-off',

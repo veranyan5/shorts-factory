@@ -7,8 +7,8 @@ import '../core/logger.dart';
 import '../core/paths.dart';
 import '../core/retry.dart';
 import '../footage/clip_scorer.dart';
-import '../footage/clip_selector.dart';
-import '../footage/pixabay_client.dart';
+import '../footage/footage_plan.dart';
+import '../footage/footage_scout.dart';
 import '../footage/pexels_client.dart';
 import '../models/script.dart';
 import '../voice/tts_provider.dart';
@@ -28,29 +28,27 @@ class ShortBuilder {
     required this.ffmpeg,
     required this.log,
     required this.render,
-    this.selector,
-    this.pixabay,
+    required this.scout,
   });
 
   final ProjectPaths paths;
   final PexelsClient pexels;
 
-  /// A second library, searched alongside Pexels. Optional: without a key the
-  /// pipeline works exactly as before, just with fewer candidates to choose
-  /// between.
-  final PixabayClient? pixabay;
+  /// Finds the clip for each scene. Shared with the pre-render check, so both
+  /// agree on the same footage.
+  final FootageScout scout;
   final TtsProvider tts;
   final Ffmpeg ffmpeg;
   final Logger log;
   final RenderConfig render;
 
-  /// When set, the model re-ranks the shortlist instead of trusting word
-  /// overlap alone. Null keeps the cheap, offline behaviour.
-  final LlmClipSelector? selector;
-
   /// [publishTitle] names the output file, since that is the title YouTube
   /// pre-fills from it.
-  Future<String> build(Script script, {String? publishTitle}) async {
+  Future<String> build(
+    Script script, {
+    String? publishTitle,
+    ScriptPlan? plan,
+  }) async {
     final workDir = paths.workDirForScript(script.id);
     final scenes = <RenderScene>[];
 
@@ -66,19 +64,57 @@ class ShortBuilder {
 
       final voice = await _voiceFor(scene, workDir);
 
-      final clipPath = await _fetchClip(
-        scene,
-        neededSeconds: voice.seconds,
-        usedClipIds: usedClipIds,
-      );
+      // A plan means the search already happened, and was judged. Searching
+      // again could land on a different clip, so what was approved would not
+      // be what ships.
+      final planned = plan?.scenes
+          .where((s) => s.sceneIndex == scene.index && s.hasClip)
+          .firstOrNull;
+
+      var clipPath = planned != null
+          ? await _downloadPlanned(planned, usedClipIds: usedClipIds)
+          : await _fetchClip(
+              scene,
+              neededSeconds: voice.seconds,
+              usedClipIds: usedClipIds,
+            );
+
       if (clipPath == null) {
-        log.warn('Scene ${scene.index}: no usable clip, using black frame.');
+        // A black screen is the worst thing this pipeline can publish: it
+        // reads as a broken video, not as a stylistic choice. Showing an
+        // earlier scene's footage again is visibly a repeat, but it is still
+        // a picture, and the narration carries the moment.
+        final earlier = scenes
+            .map((s) => s.clipPath)
+            .whereType<String>()
+            .toList();
+        if (earlier.isNotEmpty) {
+          clipPath = earlier.last;
+          log.warn('Scene ${scene.index}: no footage found, reusing the '
+              'previous scene\'s clip rather than going black.');
+        } else {
+          log.warn('Scene ${scene.index}: no footage found and nothing to '
+              'reuse yet — this scene will be black.');
+        }
+      }
+
+      // Probed once per scene: a fade-in belongs to the clip, and starting
+      // the scene inside it is the same black screen from the viewer's side
+      // as having no footage at all.
+      var startAt = 0.0;
+      if (clipPath != null) {
+        startAt = await ffmpeg.leadingBlackSeconds(clipPath);
+        if (startAt > 0) {
+          log.debug('Scene ${scene.index}: clip opens on '
+              '${startAt.toStringAsFixed(1)}s of black, starting after it.');
+        }
       }
 
       scenes.add(RenderScene(
         index: scene.index,
         voice: voice,
         clipPath: clipPath,
+        clipStartSeconds: startAt,
       ));
     }
 
@@ -166,70 +202,50 @@ class ShortBuilder {
     required double neededSeconds,
     required Set<String> usedClipIds,
   }) async {
-    final candidates = <ScoredClip>[];
+    final found = await scout.find(
+      scene,
+      neededSeconds: neededSeconds,
+      usedClipIds: usedClipIds,
+    );
+    final best = found.clip;
+    if (best == null) return null;
 
-    for (final query in scene.searchQueries) {
-      final found = <StockClip>[];
+    return download(best, usedClipIds: usedClipIds);
+  }
 
-      // One library failing must not cost the scene the other one's results.
-      try {
-        found.addAll(await withRetry(
-          () => pexels.search(query, perPage: 15),
-          maxAttempts: 3,
-          log: log,
-          label: 'pexels "$query"',
-        ));
-      } on PermanentFailure catch (e) {
-        log.warn('Pexels search failed for "$query": ${e.message}');
-      }
+  /// Fetches the clip the pre-render check settled on.
+  Future<String?> _downloadPlanned(
+    ScenePlan planned, {
+    required Set<String> usedClipIds,
+  }) {
+    final parts = planned.clipKey.split(':');
+    final source = parts.first;
+    final id = int.tryParse(parts.length > 1 ? parts[1] : '') ?? 0;
 
-      final second = pixabay;
-      if (second != null) {
-        try {
-          found.addAll(await withRetry(
-            () => second.search(query, perPage: 15),
-            maxAttempts: 3,
-            log: log,
-            label: 'pixabay "$query"',
-          ));
-        } on PermanentFailure catch (e) {
-          log.warn('Pixabay search failed for "$query": ${e.message}');
-        }
-      }
+    return download(
+      ScoredClip(
+        clip: StockClip(
+          id: id,
+          url: planned.clipUrl,
+          pageUrl: '',
+          width: 1080,
+          height: 1920,
+          durationSeconds: 0,
+          keywords: planned.slug,
+          source: source,
+        ),
+        query: '',
+        score: planned.score,
+      ),
+      usedClipIds: usedClipIds,
+    );
+  }
 
-      for (final clip in found) {
-        if (usedClipIds.contains(clip.key)) continue;
-        candidates.add(ScoredClip(
-          clip: clip,
-          query: query,
-          score: ClipScorer.score(clip, query, neededSeconds: neededSeconds),
-        ));
-      }
-    }
-
-    if (candidates.isEmpty) return null;
-    candidates.sort((a, b) => b.score.compareTo(a.score));
-
-    final chooser = selector;
-    final chosen = chooser == null
-        ? candidates.first
-        : await chooser.choose(scene: scene, candidates: candidates);
-
-    if (chosen == null) {
-      log.warn('Scene ${scene.index}: nothing suitable found among '
-          '${candidates.length} candidates.');
-      return null;
-    }
-
-    final best = chosen;
-    if (chooser == null && !best.isRelevant) {
-      // Better a loosely related shot than a black frame, but say so — this
-      // is the scene a human would want to replace by hand.
-      log.warn('Scene ${scene.index}: no clearly matching footage '
-          '(best "${best.clip.slug}" scored '
-          '${best.score.toStringAsFixed(2)}).');
-    }
-
+  /// Downloads an already-chosen clip and returns the local path.
+  Future<String?> download(
+    ScoredClip best, {
+    required Set<String> usedClipIds,
+  }) async {
     final target =
         '${paths.footageDir}/${best.clip.source}_${best.clip.id}.mp4';
     try {
@@ -247,9 +263,7 @@ class ShortBuilder {
     }
 
     usedClipIds.add(best.clip.key);
-    log.debug('Scene ${scene.index}: "${best.query}" -> ${best.clip.slug} '
-        '(score ${best.score.toStringAsFixed(2)}, '
-        '${best.clip.durationSeconds}s)');
     return target;
   }
+
 }

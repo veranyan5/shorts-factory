@@ -12,6 +12,8 @@ export 'src/facts/fact_checker.dart';
 export 'src/facts/fact_report.dart';
 export 'src/footage/clip_scorer.dart';
 export 'src/footage/clip_selector.dart';
+export 'src/footage/footage_plan.dart';
+export 'src/footage/footage_scout.dart';
 export 'src/footage/pexels_client.dart';
 export 'src/footage/pixabay_client.dart';
 export 'src/ideas/idea_generator.dart';

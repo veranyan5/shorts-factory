@@ -61,6 +61,9 @@ class ProjectPaths {
   /// Videos already on the channel, so a rerun cannot publish a duplicate.
   String get publishedFile => p.join(metadataDir, 'published.json');
 
+  /// Footage chosen for each scene, decided before anything is rendered.
+  String get footagePlanFile => p.join(stateDir, 'footage_plan.json');
+
   /// Topics and titles from every batch so far.
   ///
   /// Outside the metadata folder deliberately: that folder is archived when a

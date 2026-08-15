@@ -124,6 +124,44 @@ class Ffmpeg {
     return seconds;
   }
 
+  /// How long [path] stays black at its very start.
+  ///
+  /// Plenty of stock clips fade in from black. Taken from position zero, that
+  /// fade becomes the opening of a scene — indistinguishable, to a viewer,
+  /// from a video that failed to render.
+  ///
+  /// Returns 0 when the clip opens on a picture, or when detection fails:
+  /// a probe that cannot answer must not be able to skip footage.
+  Future<double> leadingBlackSeconds(String path) async {
+    final result = await Process.run(ffmpegPath, [
+      '-i', path,
+      '-vf', 'blackdetect=d=0.2:pix_th=0.10',
+      '-an',
+      '-f', 'null',
+      '-',
+    ]);
+
+    return parseLeadingBlack(result.stderr.toString());
+  }
+
+  /// Reads the leading black run out of blackdetect's output.
+  ///
+  /// Only a run starting at zero counts. Black in the middle of a clip is
+  /// part of the footage — a cut, a blink, a dark room — and skipping to
+  /// after it would throw away the shot the scene was chosen for.
+  static double parseLeadingBlack(String stderr) {
+    for (final match in RegExp(
+      r'black_start:([0-9.]+)\s+black_end:([0-9.]+)',
+    ).allMatches(stderr)) {
+      final start = double.tryParse(match.group(1) ?? '') ?? -1;
+      if (start > 0.05) continue;
+
+      final end = double.tryParse(match.group(2) ?? '') ?? 0;
+      return end > 0 ? end : 0;
+    }
+    return 0;
+  }
+
   String get describe => canBurnSubtitles
       ? '$ffmpegPath (libass: subtitles burned in)'
       : '$ffmpegPath (no libass: subtitles as a separate track)';

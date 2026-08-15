@@ -128,6 +128,7 @@ AppConfig _config() => AppConfig(
         llmSelection: false,
         clipsPerQuery: 15,
         shortlistSize: 12,
+        maxWeakScenes: 1,
       ),
       render: RenderConfig(
         motion: true,

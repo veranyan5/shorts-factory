@@ -75,12 +75,28 @@ void main() {
     );
   });
 
-  test('returns null when the model rejects every candidate', () {
+  test('still returns a clip when the model rejects every candidate', () {
+    // The model is asked to name the best clip, and it is entitled to think
+    // none of them is good. But the caller renders a black screen when it
+    // gets nothing back, and a loosely related shot beats a black screen in
+    // a video someone is about to publish. Every other failure path here
+    // already falls back; a deliberate rejection must not be the one case
+    // that ends up worse than a crash.
     final provider =
         _FakeProvider(reply: {'choice': -1, 'reason': 'all unrelated'});
 
     expect(
       _selector(provider).choose(scene: _scene(), candidates: [loom, roots]),
+      completion(same(loom)),
+    );
+  });
+
+  test('returns nothing only when there was nothing to choose between', () {
+    // The one honest reason for a black frame: no candidate existed at all.
+    final provider = _FakeProvider(reply: {'choice': 0, 'reason': 'x'});
+
+    expect(
+      _selector(provider).choose(scene: _scene(), candidates: const []),
       completion(isNull),
     );
   });
