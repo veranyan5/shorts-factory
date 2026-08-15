@@ -2,6 +2,7 @@
 library;
 
 export 'src/cli/runner.dart';
+export 'src/batch/batch_reader.dart';
 export 'src/config/app_config.dart';
 export 'src/core/env.dart';
 export 'src/core/logger.dart';

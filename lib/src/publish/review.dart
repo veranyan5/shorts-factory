@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../core/json_io.dart';
 import '../core/logger.dart';
 
 /// What was decided about one rendered video.
@@ -165,6 +166,23 @@ class ReviewSession {
   }
 
   /// Approvals are stored next to the rest of the batch metadata.
+  /// Writes the decisions so far.
+  ///
+  /// Shared by the terminal and the app: two writers of the same file must
+  /// agree on its shape, and the only way to guarantee that is one function.
+  static void save(String path, Map<int, Approval> decisions) {
+    final ordered = decisions.values.toList()
+      ..sort((a, b) => a.scriptId.compareTo(b.scriptId));
+    final approved = ordered.where((d) => d.approved).length;
+
+    writeJsonFile(path, {
+      'reviewed_at': DateTime.now().toIso8601String(),
+      'approved': approved,
+      'rejected': ordered.length - approved,
+      'decisions': ordered.map((d) => d.toJson()).toList(),
+    });
+  }
+
   static Map<int, Approval> load(String path) {
     final file = File(path);
     if (!file.existsSync()) return {};

@@ -1069,12 +1069,7 @@ class Runner {
       ..sort((a, b) => a.scriptId.compareTo(b.scriptId));
     final approved = ordered.where((d) => d.approved).length;
 
-    writeJsonFile(paths.approvalsFile, {
-      'reviewed_at': DateTime.now().toIso8601String(),
-      'approved': approved,
-      'rejected': ordered.length - approved,
-      'decisions': ordered.map((d) => d.toJson()).toList(),
-    });
+    ReviewSession.save(paths.approvalsFile, decisions);
 
     log.say('');
     log.say('Approved $approved of ${items.length}:');
