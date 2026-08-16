@@ -6,20 +6,27 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import 'batch_store.dart';
+import 'theme.dart';
 
 /// The video beside everything needed to judge it.
 class ReviewPanel extends StatefulWidget {
-  const ReviewPanel({super.key, required this.store});
+  const ReviewPanel({super.key, required this.store, this.videoBuilder});
 
   final BatchStore store;
+
+  /// Draws the video surface. Replaceable because media_kit needs native
+  /// libraries that a widget test does not have, and a window that cannot be
+  /// laid out in a test is a window whose overflows are found by the user.
+  final Widget Function(BuildContext context)? videoBuilder;
 
   @override
   State<ReviewPanel> createState() => _ReviewPanelState();
 }
 
 class _ReviewPanelState extends State<ReviewPanel> {
-  late final Player _player = Player();
-  late final VideoController _controller = VideoController(_player);
+  late final Player? _player = widget.videoBuilder == null ? Player() : null;
+  late final VideoController? _controller =
+      _player == null ? null : VideoController(_player);
 
   String? _openPath;
   String? _wantedPath;
@@ -37,7 +44,7 @@ class _ReviewPanelState extends State<ReviewPanel> {
   void dispose() {
     _disposed = true;
     widget.store.removeListener(_onStoreChanged);
-    _player.dispose();
+    _player?.dispose();
     super.dispose();
   }
 
@@ -58,7 +65,8 @@ class _ReviewPanelState extends State<ReviewPanel> {
   /// frame and by refusing to start an open while one is in flight — the loop
   /// below picks up whatever the selection became meanwhile.
   Future<void> _applyWantedPath() async {
-    if (_opening) return;
+    final player = _player;
+    if (player == null || _opening) return;
     _opening = true;
 
     try {
@@ -67,9 +75,9 @@ class _ReviewPanelState extends State<ReviewPanel> {
         _openPath = target;
 
         if (target == null) {
-          await _player.stop();
+          await player.stop();
         } else if (File(target).existsSync()) {
-          await _player.open(Media(target), play: false);
+          await player.open(Media(target), play: false);
         }
       }
     } on Object catch (error) {
@@ -91,15 +99,17 @@ class _ReviewPanelState extends State<ReviewPanel> {
       builder: (context, constraints) {
         // The video is 9:16. Sizing the column from the available height
         // rather than fixing its width keeps the frame as large as the window
-        // allows instead of leaving it stranded in a narrow strip.
-        const controlsHeight = 64.0;
-        final playerHeight = (constraints.maxHeight - 40 - controlsHeight)
-            .clamp(200.0, double.infinity);
-        final playerWidth =
-            (playerHeight * 9 / 16).clamp(180.0, constraints.maxWidth * 0.45);
+        // allows instead of leaving it stranded in a narrow strip — but never
+        // wider than the window can spare for it, or the details beside it
+        // have nothing left.
+        const controlsHeight = 76.0;
+        final playerHeight = (constraints.maxHeight - Ui.gapXl - controlsHeight)
+            .clamp(180.0, double.infinity);
+        final playerWidth = (playerHeight * 9 / 16)
+            .clamp(160.0, (constraints.maxWidth - 260).clamp(160.0, 420.0));
 
         return Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(Ui.gapL),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -110,20 +120,21 @@ class _ReviewPanelState extends State<ReviewPanel> {
                     Expanded(
                       child: video.isRendered
                           ? ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: Video(
-                                controller: _controller,
-                                controls: AdaptiveVideoControls,
-                              ),
+                              borderRadius: BorderRadius.circular(Ui.radius),
+                              child: widget.videoBuilder?.call(context) ??
+                                  Video(
+                                    controller: _controller!,
+                                    controls: AdaptiveVideoControls,
+                                  ),
                             )
                           : const _NoFile(),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: Ui.gapM),
                     _Decision(store: widget.store, video: video),
                   ],
                 ),
               ),
-              const SizedBox(width: 28),
+              const SizedBox(width: Ui.gapXl),
               Expanded(
                 child: SingleChildScrollView(
                   child: Column(
@@ -293,38 +304,46 @@ class _Decision extends StatelessWidget {
   Widget build(BuildContext context) {
     final id = video.scriptId as int;
 
-    // Labels are one word: "Approve A" wrapped onto two lines at this width,
-    // and a button that breaks its own label reads as broken.
-    return Row(
-      children: [
-        Expanded(
-          child: _KeyButton(
-            filled: true,
-            icon: Icons.check,
-            label: 'Approve',
-            shortcut: 'A',
-            onPressed: () => store.decide(id, approved: true),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _KeyButton(
-            filled: false,
-            icon: Icons.close,
-            label: 'Reject',
-            shortcut: 'R',
-            onPressed: () => store.decide(id, approved: false),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Tooltip(
-          message: 'Skip for now  (S)',
-          child: IconButton.outlined(
-            onPressed: store.skip,
-            icon: const Icon(Icons.skip_next),
-          ),
-        ),
-      ],
+    // Below this there is no room for words, and a button that cannot fit its
+    // own label paints a striped overflow bar across the interface.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final iconsOnly = constraints.maxWidth < 260;
+
+        return Row(
+          children: [
+            Expanded(
+              child: _KeyButton(
+                filled: true,
+                icon: Icons.check,
+                label: 'Approve',
+                shortcut: 'A',
+                iconsOnly: iconsOnly,
+                onPressed: () => store.decide(id, approved: true),
+              ),
+            ),
+            const SizedBox(width: Ui.gapS),
+            Expanded(
+              child: _KeyButton(
+                filled: false,
+                icon: Icons.close,
+                label: 'Reject',
+                shortcut: 'R',
+                iconsOnly: iconsOnly,
+                onPressed: () => store.decide(id, approved: false),
+              ),
+            ),
+            const SizedBox(width: Ui.gapS),
+            Tooltip(
+              message: 'Skip for now  (S)',
+              child: IconButton.outlined(
+                onPressed: store.skip,
+                icon: const Icon(Icons.skip_next, size: 18),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -336,6 +355,7 @@ class _KeyButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.shortcut,
+    required this.iconsOnly,
     required this.onPressed,
   });
 
@@ -343,37 +363,50 @@ class _KeyButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final String shortcut;
+
+  /// Drops everything but the icon when the column is too narrow for words.
+  final bool iconsOnly;
+
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     final content = Row(
+      mainAxisSize: MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         Icon(icon, size: 18),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(label, maxLines: 1, overflow: TextOverflow.fade,
-              softWrap: false),
-        ),
-        const SizedBox(width: 8),
-        Opacity(
-          opacity: 0.6,
-          child: Text(shortcut,
-              style: const TextStyle(fontSize: 11, fontFamily: 'Menlo')),
-        ),
+        if (!iconsOnly) ...[
+          const SizedBox(width: Ui.gapS),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              softWrap: false,
+            ),
+          ),
+          const SizedBox(width: Ui.gapS),
+          Opacity(
+            opacity: 0.55,
+            child: Text(shortcut, style: Ui.mono.copyWith(fontSize: 10.5)),
+          ),
+        ],
       ],
     );
 
     final style = ButtonStyle(
       padding: WidgetStateProperty.all(
-        const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+        const EdgeInsets.symmetric(horizontal: Ui.gapS, vertical: Ui.gapM),
       ),
     );
 
-    return filled
-        ? FilledButton(onPressed: onPressed, style: style, child: content)
-        : OutlinedButton(onPressed: onPressed, style: style, child: content);
+    return Tooltip(
+      message: iconsOnly ? '$label  ($shortcut)' : '',
+      child: filled
+          ? FilledButton(onPressed: onPressed, style: style, child: content)
+          : OutlinedButton(onPressed: onPressed, style: style, child: content),
+    );
   }
 }
 

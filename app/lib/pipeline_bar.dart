@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'pipeline_runner.dart';
+import 'theme.dart';
 
 /// The production controls: the topic, the stages, and what is running.
 class PipelineBar extends StatefulWidget {
@@ -55,65 +56,85 @@ class _PipelineBarState extends State<PipelineBar> {
     return Material(
       color: Theme.of(context).colorScheme.surfaceContainerHigh,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+        padding: const EdgeInsets.fromLTRB(
+          Ui.gapL,
+          Ui.gapM,
+          Ui.gapL,
+          Ui.gapM,
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final tight = constraints.maxWidth < Ui.tightBar;
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _topic,
-                    enabled: !busy,
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                      labelText: 'Topic for the next batch',
-                      hintText: 'Leave empty and one will be chosen for you',
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _topic,
+                        enabled: !busy,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                        decoration: const InputDecoration(
+                          labelText: 'Topic for the next batch',
+                          hintText: 'Leave empty and one will be chosen',
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: Ui.gapM),
+                    if (busy)
+                      OutlinedButton.icon(
+                        onPressed: runner.cancel,
+                        icon: const Icon(Icons.stop, size: 18),
+                        label: const Text('Cancel'),
+                      )
+                    else
+                      FilledButton.icon(
+                        onPressed: () =>
+                            _run(() => runner.runAll(extraArgs: _topicArgs)),
+                        icon: const Icon(Icons.play_arrow, size: 18),
+                        label: Text(tight ? 'Run' : 'Make a batch'),
+                      ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                if (busy)
-                  OutlinedButton.icon(
-                    onPressed: runner.cancel,
-                    icon: const Icon(Icons.stop),
-                    label: const Text('Cancel'),
-                  )
-                else
-                  FilledButton.icon(
-                    onPressed: () =>
-                        _run(() => runner.runAll(extraArgs: _topicArgs)),
-                    icon: const Icon(Icons.play_arrow),
-                    label: const Text('Make a batch'),
-                  ),
+                const SizedBox(height: Ui.gapM),
+
+                // Wrapped rather than a fixed Row: five stages with labels do
+                // not fit a narrow window, and a row that cannot fit its
+                // children paints a striped overflow bar over the interface.
+                Wrap(
+                  spacing: Ui.gapXs,
+                  runSpacing: Ui.gapXs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (var i = 0; i < pipelineStages.length; i++) ...[
+                      _StageButton(
+                        stage: pipelineStages[i],
+                        index: i + 1,
+                        running: runner.runningStage == pipelineStages[i].id,
+                        queued: runner.queued.contains(pipelineStages[i]),
+                        enabled: !busy,
+                        compact: tight,
+                        onPressed: () => _run(() => runner.run(
+                              pipelineStages[i],
+                              extraArgs: pipelineStages[i].id == 'ideas'
+                                  ? _topicArgs
+                                  : const [],
+                            )),
+                      ),
+                      if (i < pipelineStages.length - 1)
+                        Icon(
+                          Icons.chevron_right,
+                          size: 14,
+                          color: Theme.of(context).colorScheme.outlineVariant,
+                        ),
+                    ],
+                  ],
+                ),
               ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                for (final stage in pipelineStages) ...[
-                  _StageButton(
-                    stage: stage,
-                    running: runner.runningStage == stage.id,
-                    queued: runner.queued.contains(stage),
-                    enabled: !busy,
-                    onPressed: () => _run(() => runner.run(
-                          stage,
-                          extraArgs:
-                              stage.id == 'ideas' ? _topicArgs : const [],
-                        )),
-                  ),
-                  if (stage != pipelineStages.last)
-                    Icon(
-                      Icons.chevron_right,
-                      size: 16,
-                      color: Theme.of(context).colorScheme.outlineVariant,
-                    ),
-                ],
-              ],
-            ),
-          ],
+            );
+          },
         ),
       ),
     );
@@ -123,43 +144,59 @@ class _PipelineBarState extends State<PipelineBar> {
 class _StageButton extends StatelessWidget {
   const _StageButton({
     required this.stage,
+    required this.index,
     required this.running,
     required this.queued,
     required this.enabled,
+    required this.compact,
     required this.onPressed,
   });
 
   final PipelineStage stage;
+  final int index;
   final bool running;
   final bool queued;
   final bool enabled;
+
+  /// Drops the label for a number, so five stages still fit a narrow window.
+  final bool compact;
+
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final label = compact ? '$index' : stage.label;
 
     return Tooltip(
-      message: stage.description,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2),
-        child: running
-            ? FilledButton.tonalIcon(
-                onPressed: null,
-                icon: const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                label: Text(stage.label),
-              )
-            : TextButton(
-                onPressed: enabled ? onPressed : null,
-                style: TextButton.styleFrom(
-                  foregroundColor: queued ? scheme.primary : null,
-                ),
-                child: Text(stage.label),
+      message: compact ? '${stage.label} — ${stage.description}'
+          : stage.description,
+      child: TextButton(
+        onPressed: enabled ? onPressed : null,
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, 34),
+          padding: const EdgeInsets.symmetric(horizontal: Ui.gapM),
+          foregroundColor: queued ? scheme.primary : null,
+          backgroundColor:
+              running ? scheme.primaryContainer.withValues(alpha: 0.6) : null,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(Ui.radius),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (running) ...[
+              const SizedBox(
+                width: 13,
+                height: 13,
+                child: CircularProgressIndicator(strokeWidth: 2),
               ),
+              const SizedBox(width: Ui.gapS),
+            ],
+            Text(label, style: Theme.of(context).textTheme.labelLarge),
+          ],
+        ),
       ),
     );
   }

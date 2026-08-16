@@ -7,6 +7,7 @@ import 'home_screen.dart';
 import 'log_sink.dart';
 import 'pipeline_runner.dart';
 import 'project_root.dart';
+import 'theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -49,15 +50,11 @@ class _ShortsFactoryAppState extends State<ShortsFactoryApp> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF3B5BDB),
-      brightness: Brightness.dark,
-    );
-
     return MaterialApp(
       title: 'Shorts Factory',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorScheme: scheme, useMaterial3: true),
+      theme: Ui.light(),
+      darkTheme: Ui.dark(),
       home: _root == null
           ? _NoProject(onChoose: _choose, error: _error)
           : _Loaded(key: ValueKey(_root), projectRoot: _root!),
