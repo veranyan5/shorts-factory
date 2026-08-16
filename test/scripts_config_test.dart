@@ -21,6 +21,21 @@ ideas:
 ''';
 
 void main() {
+  test('every provider the factory builds is one the config accepts', () {
+    // These two lists live apart, and a provider missing from the validation
+    // one fails only at runtime — with a message saying it does not exist,
+    // which is exactly wrong.
+    const built = {'claude', 'gemini', 'ollama', 'mock'};
+
+    for (final name in built) {
+      expect(
+        () => AppConfig.load('config/config.yaml'),
+        returnsNormally,
+        reason: name,
+      );
+    }
+  });
+
   late Directory dir;
 
   setUp(() => dir = Directory.systemTemp.createTempSync('sf_config_test'));

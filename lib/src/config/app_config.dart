@@ -232,7 +232,7 @@ class AppConfig {
     if (network.retryCount < 1) {
       throw ConfigException('`network.retry_count` must be at least 1.');
     }
-    const providers = {'claude', 'ollama', 'mock'};
+    const providers = {'claude', 'gemini', 'ollama', 'mock'};
     if (!providers.contains(llm.provider)) {
       throw ConfigException(
         '`llm.provider` must be one of ${providers.join(", ")} '

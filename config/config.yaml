@@ -122,7 +122,7 @@ llm:
   #              Claude, with a free daily allowance; needs GEMINI_API_KEY)
   # "ollama"  -> local model     (FREE, needs `brew install ollama`)
   # "mock"    -> fake data       (FREE, no network — for testing the pipeline)
-  provider: "claude"
+  provider: "gemini"
   claude_model: "claude-haiku-4-5"
   # Cheaper alternatives: "claude-sonnet-5" ($3/$15), "claude-haiku-4-5" ($1/$5 per Mtok).
   ollama_model: "gemma3:12b"
