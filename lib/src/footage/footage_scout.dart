@@ -52,11 +52,26 @@ class FootageScout {
   /// Whether photographs join the video in the candidate pool.
   final bool includeStills;
 
+  /// Sources that have hit their rate limit during this run.
+  ///
+  /// A rate limit is measured in hours; retrying it seconds later cannot
+  /// succeed, and asking again for every remaining query turns a spent
+  /// allowance into minutes of waiting for nothing. Once a source says no,
+  /// it is left alone until the next run.
+  final Set<String> _exhausted = {};
+
   /// Searches, scores and picks the clip for [scene] without downloading it.
   ///
   /// Separated from fetching so the batch can be checked for footage before a
   /// minute of rendering is spent on it — and so that check and render agree
   /// on the same clip instead of searching twice.
+  /// Whether a failure says the allowance is spent rather than the request
+  /// was wrong.
+  static bool _looksRateLimited(String message) {
+    final lower = message.toLowerCase();
+    return lower.contains('rate limit') || lower.contains('429');
+  }
+
   Future<FootageFind> find(
     Scene scene, {
     required double neededSeconds,
@@ -73,6 +88,8 @@ class FootageScout {
         String label,
         Future<List<StockClip>> Function() search,
       ) async {
+        if (_exhausted.contains(label)) return;
+
         try {
           found.addAll(await withRetry(
             search,
@@ -80,8 +97,18 @@ class FootageScout {
             log: log,
             label: '$label "$query"',
           ));
-        } on PermanentFailure catch (e) {
-          log.warn('$label search failed for "$query": ${e.message}');
+        } on Object catch (e) {
+          // Anything at all, not just a typed failure: an unexpected error
+          // from one source must not cost the scene what the others found.
+          final message = e is PermanentFailure ? e.message : '$e';
+
+          if (_looksRateLimited(message)) {
+            _exhausted.add(label);
+            log.warn('$label has hit its rate limit — skipping it for the '
+                'rest of this run. The other sources carry on.');
+          } else {
+            log.warn('$label search failed for "$query": $message');
+          }
         }
       }
 
