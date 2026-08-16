@@ -29,6 +29,43 @@ class YoutubeMetadata {
   /// Titles this long already get cut off in the Shorts feed.
   static const comfortableTitleChars = 70;
 
+  /// How many emoji [text] contains.
+  ///
+  /// Counts by codepoint range rather than by grapheme: a flag or a family is
+  /// several codepoints and would otherwise read as several emoji, which is
+  /// the opposite of what the rule is for.
+  static int countEmoji(String text) {
+    var count = 0;
+
+    // Set only by a joiner, and cleared by anything else. Emoji sitting side
+    // by side are separate symbols; only a joiner makes the next one part of
+    // the same one.
+    var joinedToPrevious = false;
+
+    for (final rune in text.runes) {
+      // Tested first: a skin-tone modifier also falls inside the pictograph
+      // block, and reading it as an emoji in its own right would count one
+      // figure as two.
+      final isJoiner = rune == 0x200D ||
+          rune == 0xFE0F ||
+          (rune >= 0x1F3FB && rune <= 0x1F3FF);
+
+      if (isJoiner) {
+        joinedToPrevious = true;
+        continue;
+      }
+
+      final isEmoji = (rune >= 0x1F300 && rune <= 0x1FAFF) ||
+          (rune >= 0x2600 && rune <= 0x27BF) ||
+          rune == 0x2B50 ||
+          rune == 0x2B55;
+
+      if (isEmoji && !joinedToPrevious) count++;
+      joinedToPrevious = false;
+    }
+    return count;
+  }
+
   /// Returns human-readable problems; empty means publishable.
   List<String> validate() {
     final problems = <String>[];
@@ -38,6 +75,14 @@ class YoutubeMetadata {
       problems.add('title is ${title.length} characters, over the '
           '$maxTitleChars YouTube allows');
     }
+    final emoji = countEmoji(title);
+    if (emoji > 1) {
+      // One can earn its place. A row of them is the visual signature of a
+      // channel with nothing to say, and it is the failure mode a model falls
+      // into when told emoji are allowed at all.
+      problems.add('the title carries $emoji emoji — keep at most one');
+    }
+
     if (description.trim().isEmpty) problems.add('description is empty');
     if (description.length > maxDescriptionChars) {
       problems.add('description is ${description.length} characters, over '

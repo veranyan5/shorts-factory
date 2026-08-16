@@ -114,8 +114,14 @@ a curiosity gap the video actually closes.
 Rules for the title:
 - Under 70 characters. Shorter is better; it gets truncated in feeds.
 - Promise only what the narration delivers. No bait the video does not pay off.
-- No ALL CAPS, no rows of emoji, no "You won't believe".
+- No ALL CAPS, no "You won't believe".
 - Do not put the answer in the title if the video's payoff is that answer.
+- Exactly one emoji, or none at all. Put it at the end, and only when it
+  says something the words do not — the subject, or the turn the video takes.
+  A car short might end in a car; a warning might end in a warning sign. Rows
+  of emoji, or one chosen because a title feels bare without it, read as a
+  channel with nothing to say. When nothing fits, leave it out: that is the
+  common case, not the exception.
 
 Rules for the description:
 - First sentence carries the hook again — it is the only part shown before

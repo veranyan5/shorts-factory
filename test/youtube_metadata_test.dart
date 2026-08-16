@@ -14,6 +14,27 @@ YoutubeMetadata _metadata({
     );
 
 void main() {
+  group('emoji in the title', () {
+    test('none is fine, and is the common case', () {
+      expect(YoutubeMetadata.countEmoji('Why quarters have ridges'), 0);
+    });
+
+    test('one is counted as one', () {
+      expect(YoutubeMetadata.countEmoji('Why brake fluid boils 🚗'), 1);
+    });
+
+    test('a sequence a reader sees as one symbol counts as one', () {
+      // A flag or a skin-toned figure is several codepoints. Counting those
+      // separately would reject a single emoji as if it were a row.
+      expect(YoutubeMetadata.countEmoji('Warning ⚠️'), 1);
+      expect(YoutubeMetadata.countEmoji('Mechanic 👨🏽‍🔧'), 1);
+    });
+
+    test('a row is counted as a row', () {
+      expect(YoutubeMetadata.countEmoji('Cars 🚗🔥💥'), 3);
+    });
+  });
+
   test('accepts publishable metadata', () {
     expect(_metadata().validate(), isEmpty);
   });
@@ -121,5 +142,23 @@ void main() {
 
     expect(schema['additionalProperties'], isFalse);
     expect(schema['required'], containsAll(['title', 'description', 'hashtags']));
+  });
+
+  group('what makes a title publishable', () {
+    YoutubeMetadata withTitle(String title) => YoutubeMetadata(
+          scriptId: 1,
+          title: title,
+          description: 'A description that says something.',
+          hashtags: const ['cars', 'shorts', 'engineering'],
+        );
+
+    test('one emoji passes', () {
+      expect(withTitle('Why brake fluid boils 🚗').validate(), isEmpty);
+    });
+
+    test('a row of them does not', () {
+      final problems = withTitle('Brake fluid 🚗🔥💥').validate();
+      expect(problems.any((p) => p.contains('emoji')), isTrue);
+    });
   });
 }

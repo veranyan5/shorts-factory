@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
+import '../batch/batch_reader.dart';
 import '../config/app_config.dart';
 import '../core/env.dart';
 import '../core/json_io.dart';
@@ -166,7 +167,8 @@ class Runner {
         await _runVideoStage(config, env, log,
             scriptId: args.option('script'),
             voiceProvider: args.option('voice'),
-            renderAll: args.flag('all'));
+            renderAll: args.flag('all'),
+            force: args.flag('force'));
         return ExitCodes.ok;
       } on MissingEnvKeyException catch (e) {
         log.error(e.toString());
@@ -1124,6 +1126,7 @@ class Runner {
     String? scriptId,
     String? voiceProvider,
     bool renderAll = false,
+    bool force = false,
   }) async {
     final scripts = _loadScriptsForRender();
     if (scripts.isEmpty) {
@@ -1135,7 +1138,29 @@ class Runner {
 
     final List<Script> queue;
     if (renderAll) {
-      queue = scripts;
+      // Rendering over a finished file is destructive: the footage is chosen
+      // afresh, so the video that comes back is a different one, and anything
+      // already approved for upload is gone. Skipping what exists makes the
+      // stage safe to re-run, which is how it is actually used — to fill in
+      // whatever failed last time.
+      final reader = BatchReader(paths: paths);
+      final titles = reader.metadata()
+          .map((id, entry) => MapEntry(id, entry.title));
+
+      final done = <Script>[];
+      final todo = <Script>[];
+      for (final script in scripts) {
+        final existing =
+            reader.findVideo(script.id, titles[script.id] ?? script.title);
+        (existing == null || force ? todo : done).add(script);
+      }
+
+      if (done.isNotEmpty) {
+        log.info('${done.length} already rendered, leaving them alone: '
+            '${done.map((s) => "#${s.id}").join(", ")}. '
+            'Use --force to render them again.');
+      }
+      queue = todo;
     } else if (scriptId == null) {
       queue = [scripts.first];
     } else {
@@ -1147,6 +1172,12 @@ class Runner {
         );
       }
       queue = [match.first];
+    }
+
+    if (queue.isEmpty) {
+      log.say('');
+      log.say('Everything in this batch is already rendered.');
+      return;
     }
 
     log.say('');
