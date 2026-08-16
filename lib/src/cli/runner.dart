@@ -24,6 +24,7 @@ import '../footage/pexels_client.dart';
 import '../footage/footage_plan.dart';
 import '../footage/footage_scout.dart';
 import '../footage/pixabay_client.dart';
+import '../footage/query_rewriter.dart';
 import '../models/idea.dart';
 import '../models/script.dart';
 import '../models/youtube_metadata.dart';
@@ -889,6 +890,13 @@ class Runner {
       selector: selector,
     );
 
+    // Only on a retry: on a first pass the queries have not been tried yet,
+    // and rewriting them would be guessing at a failure that has not
+    // happened.
+    final rewriter = onlyFailed && llm != null
+        ? QueryRewriter(llm: llm, log: log, maxTokens: config.llm.maxTokens)
+        : null;
+
     final plans = <ScriptPlan>[];
     try {
       for (var i = 0; i < scripts.length; i++) {
@@ -906,11 +914,39 @@ class Runner {
           // there is. It only feeds the "long enough" bonus in scoring, which
           // a second either way does not change.
           final needed = scene.estimatedEnd - scene.estimatedStart;
-          final found = await scout.find(
+          var found = await scout.find(
             scene,
             neededSeconds: needed <= 0 ? 5 : needed,
             usedClipIds: used,
           );
+
+          // A scene the model rejected outright is usually a phrasing
+          // problem, not a subject that cannot be filmed. The narration is
+          // already written and paid for, so it is worth one more search
+          // with different words before the script is given up.
+          if (rewriter != null && (found.clip == null || found.modelRejected)) {
+            final fresh = await rewriter.rewrite(
+              scene: scene,
+              reason: found.clip == null
+                  ? 'Nothing was found at all.'
+                  : 'The model judged every candidate unsuitable.',
+            );
+
+            if (fresh != null) {
+              log.info('Scene ${scene.index}: trying '
+                  '${fresh.map((q) => '"$q"').join(", ")}');
+              final retried = await scout.find(
+                scene.copyWith(searchQueries: fresh),
+                neededSeconds: needed <= 0 ? 5 : needed,
+                usedClipIds: used,
+              );
+              // Kept only if it is actually better; a second rejection is no
+              // improvement on the first.
+              if (retried.clip != null && !retried.modelRejected) {
+                found = retried;
+              }
+            }
+          }
 
           final chosen = found.clip;
           if (chosen == null) {

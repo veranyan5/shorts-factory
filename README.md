@@ -30,6 +30,25 @@ learn from search results than from a rendered file.
 The render then uses the plan rather than searching again — so the footage that
 was judged is the footage that ships, and the API calls are not paid twice.
 
+
+## Trying again for what failed
+
+```
+dart run :shorts_factory --retry-footage
+```
+
+Searches again for the scripts that could not be illustrated, and leaves the
+ones that passed alone — re-picking their clips would spend requests to change
+videos that were fine.
+
+A failed search is often not a statement about the footage. A library that has
+spent its hourly allowance returns nothing for every query, and every scene it
+was asked about looks unillustratable. More often the phrasing was wrong: the
+scene asked for "steel belts tyre diagram", which exists nowhere, when
+"mechanic inspecting tyre" returns thousands. On a retry the failed queries are
+rewritten before searching again, and the result is kept only if it is
+genuinely better.
+
 ## Two stock libraries
 
 Footage is searched on Pexels and Pixabay together, and the candidates are

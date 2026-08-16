@@ -175,12 +175,17 @@ class Scene {
     );
   }
 
-  Scene copyWith({double? estimatedStart, double? estimatedEnd}) => Scene(
+  Scene copyWith({
+    double? estimatedStart,
+    double? estimatedEnd,
+    List<String>? searchQueries,
+  }) =>
+      Scene(
         index: index,
         text: text,
         description: description,
         footageType: footageType,
-        searchQueries: searchQueries,
+        searchQueries: searchQueries ?? this.searchQueries,
         estimatedStart: estimatedStart ?? this.estimatedStart,
         estimatedEnd: estimatedEnd ?? this.estimatedEnd,
       );

@@ -18,6 +18,7 @@ export 'src/footage/clip_selector.dart';
 export 'src/footage/footage_plan.dart';
 export 'src/footage/footage_scout.dart';
 export 'src/footage/pexels_client.dart';
+export 'src/footage/query_rewriter.dart';
 export 'src/footage/pixabay_client.dart';
 export 'src/ideas/idea_deduplicator.dart';
 export 'src/ideas/idea_generator.dart';
