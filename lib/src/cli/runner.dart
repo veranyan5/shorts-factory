@@ -198,7 +198,8 @@ class Runner {
             force: args.flag('force'));
       }
       if (runAll || onlyMetadata) {
-        await _runMetadataStage(config, llm, log);
+        await _runMetadataStage(config, llm, log,
+            force: args.flag('force'));
       }
 
       if (runAll) {
@@ -408,10 +409,7 @@ class Runner {
     final list = decoded['ideas'];
     if (list is! List || list.isEmpty) return null;
 
-    return list
-        .whereType<Map<String, dynamic>>()
-        .map(Idea.fromJson)
-        .toList();
+    return list.whereType<Map<String, dynamic>>().map(Idea.fromJson).toList();
   }
 
   Future<void> _runScriptsStage(
@@ -496,8 +494,9 @@ class Runner {
   Future<void> _runMetadataStage(
     AppConfig config,
     LlmProvider llm,
-    Logger log,
-  ) async {
+    Logger log, {
+    bool force = false,
+  }) async {
     final scripts = _loadScriptsForRender();
     if (scripts.isEmpty) {
       throw PermanentFailure(
@@ -511,11 +510,11 @@ class Runner {
     // Belt and braces against the collision above: an entry for a script
     // that is not in this batch is left over from an older one.
     final ids = scripts.map((s) => s.id).toSet();
-    final existing = _loadExistingMetadata()
-      ..removeWhere((id, _) => !ids.contains(id));
+    final existing = force
+        ? <int, YoutubeMetadata>{}
+        : (_loadExistingMetadata()..removeWhere((id, _) => !ids.contains(id)));
 
-    final missing =
-        scripts.where((s) => !existing.containsKey(s.id)).toList();
+    final missing = scripts.where((s) => !existing.containsKey(s.id)).toList();
 
     if (missing.isEmpty) {
       log.info('Resuming: all ${existing.length} videos already have '
@@ -735,8 +734,8 @@ class Runner {
     final fresh = results.length - published.length;
     log.say('');
     log.say('Uploaded $fresh video(s):');
-    for (final video in results.values.where(
-        (v) => !published.containsKey(v.scriptId))) {
+    for (final video
+        in results.values.where((v) => !published.containsKey(v.scriptId))) {
       log.say('  ${video.url}');
       log.say('    ${video.title}');
     }
@@ -877,8 +876,7 @@ class Runner {
     log.say('${renderable.length} of ${plans.length} script(s) can be shown.');
     for (final plan in plans) {
       final title = scripts
-          .firstWhere((s) => s.id == plan.scriptId,
-              orElse: () => scripts.first)
+          .firstWhere((s) => s.id == plan.scriptId, orElse: () => scripts.first)
           .title;
       final weak = plan.weakScenes;
       final mark = weak.length <= limit ? ' ' : '!';
@@ -1144,8 +1142,8 @@ class Runner {
       // stage safe to re-run, which is how it is actually used — to fill in
       // whatever failed last time.
       final reader = BatchReader(paths: paths);
-      final titles = reader.metadata()
-          .map((id, entry) => MapEntry(id, entry.title));
+      final titles =
+          reader.metadata().map((id, entry) => MapEntry(id, entry.title));
 
       final done = <Script>[];
       final todo = <Script>[];
@@ -1260,8 +1258,8 @@ class Runner {
 
       // Titles come from the metadata stage, so a rendered file is named the
       // way it will be published.
-      final titles = _loadExistingMetadata()
-          .map((id, entry) => MapEntry(id, entry.title));
+      final titles =
+          _loadExistingMetadata().map((id, entry) => MapEntry(id, entry.title));
 
       // Written by --check-footage. Absent means the check was never run, and
       // rendering searches for itself exactly as it always did.
@@ -1372,13 +1370,18 @@ class Runner {
     required Map<int, Script> scripts,
     required List<SkippedIdea> skipped,
   }) {
-    // Renumber so ids stay contiguous no matter which ideas were skipped.
+    // A script is identified by the idea it came from, and never renumbered.
+    //
+    // Contiguous ids were the earlier goal, and they cost correctness: a
+    // resumed run that adds scripts renumbered the ones already written, so
+    // metadata generated against the old numbers described different videos.
+    // That is invisible until a finished video carries someone else's title.
+    // Gaps in the numbering are the price, and they cost nothing.
     final ordered = scripts.values.toList()
       ..sort((a, b) => a.ideaId.compareTo(b.ideaId));
-    final renumbered = <Script>[];
-    for (var i = 0; i < ordered.length; i++) {
-      renumbered.add(ordered[i].copyWith(id: i + 1));
-    }
+    final renumbered = [
+      for (final script in ordered) script.copyWith(id: script.ideaId),
+    ];
 
     final payload = {
       'topic': config.topic,

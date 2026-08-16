@@ -162,6 +162,32 @@ ScriptGenerator _generator(_FakeProvider provider) => ScriptGenerator(
     );
 
 void main() {
+  test('a script keeps the number of the idea it came from', () async {
+    // Everything downstream — metadata, approvals, the publish log — keys on
+    // this number. When it was assigned by position instead, a resumed run
+    // that added scripts renumbered the earlier ones, and metadata written
+    // against the old numbers ended up describing different videos.
+    final provider = _FakeProvider([_goodReply()]);
+    final result = await _generator(provider).generate([_idea(4), _idea(9)]);
+
+    expect(result.scripts.map((s) => s.id), [4, 9]);
+    expect(result.scripts.map((s) => s.ideaId), [4, 9]);
+  });
+
+  test('the number does not depend on how many were generated', () async {
+    final provider = _FakeProvider([_goodReply()]);
+
+    final alone = await _generator(provider).generate([_idea(7)]);
+    final together =
+        await _generator(_FakeProvider([_goodReply()])).generate(
+      [_idea(2), _idea(7)],
+    );
+
+    expect(alone.scripts.single.id, 7);
+    expect(together.scripts.last.id, 7,
+        reason: 'idea 7 is script 7 whether or not idea 2 came with it');
+  });
+
   test('produces one script per idea when every reply is valid', () async {
     final provider = _FakeProvider([_goodReply()]);
     final result = await _generator(provider).generate([_idea(1), _idea(2)]);

@@ -143,7 +143,9 @@ class ScriptGenerator {
         final candidate = _buildScript(
           json: result.json,
           idea: idea,
-          id: scripts.length + 1,
+          // The idea's own number, so an id means the same script whatever
+          // else the run generates or skips.
+          id: idea.id,
         );
 
         if (candidate == null) {
