@@ -35,6 +35,70 @@ Idea _idea({
     );
 
 void main() {
+  group('two videos about one thing', () {
+    // Measured on a real batch: three ideas about the same crosswalk button
+    // all survived, because their hooks were worded differently and the
+    // shared subject was a quarter of one large bag of words.
+    Idea button(int id, String title, String hook) => Idea(
+          id: id,
+          title: title,
+          hook: hook,
+          concept: 'A short about a button.',
+          viralScore: 90 - id,
+          curiosityScore: 90,
+          shareabilityScore: 90,
+          visualPotential: 90,
+        );
+
+    test('are caught when the titles name the same subject', () {
+      final selection = IdeaSelector(_config()).select([
+        button(1, 'The Traffic Button Sensor',
+            'Most crosswalk buttons are a lie, but this one works.'),
+        button(2, 'The Traffic Button Pedestrian Sensor',
+            'Pushing that button does nothing most of the time.'),
+      ]);
+
+      expect(selection.selected, hasLength(1));
+      expect(selection.duplicatesRemoved, 1);
+    });
+
+    test('are caught when a retitled idea keeps the same words', () {
+      final selection = IdeaSelector(_config()).select([
+        button(1, 'Crosswalk Button Deception',
+            'Pushing that crosswalk button does absolutely nothing.'),
+        button(2, 'Pushing Crosswalk Button Deception',
+            'That crosswalk button does absolutely nothing at all.'),
+      ]);
+
+      expect(selection.selected, hasLength(1));
+    });
+
+    test('word overlap cannot catch a subject worded differently', () {
+      // Documented rather than asserted away: these two are the same video,
+      // and no amount of comparing words says so. Catching this needs a model
+      // reading the ideas, not a set intersection.
+      final selection = IdeaSelector(_config()).select([
+        button(1, 'The Traffic Button Sensor',
+            'Most crosswalk buttons are a lie, but this one works.'),
+        button(2, 'Crosswalk Button Deception',
+            'Pushing that walk signal does absolutely nothing.'),
+      ]);
+
+      expect(selection.selected, hasLength(2),
+          reason: 'a known limit, not a passing case');
+    });
+
+    test('different subjects both survive', () {
+      final selection = IdeaSelector(_config()).select([
+        button(1, 'The Traffic Button Sensor', 'Buttons are often a lie.'),
+        button(2, 'Manhole Shape', 'Manhole covers cannot fall in.'),
+      ]);
+
+      expect(selection.selected, hasLength(2));
+      expect(selection.duplicatesRemoved, 0);
+    });
+  });
+
   group('IdeaSelector', () {
     test('ranks by the weighted composite score', () {
       final result = IdeaSelector(_config()).select([

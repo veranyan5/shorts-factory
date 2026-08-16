@@ -28,13 +28,13 @@ class IdeaSelector {
     // Walking best-first means that when two ideas collide, the weaker one is
     // the one dropped.
     final kept = <Idea>[];
-    final keptTokens = <Set<String>>[];
+    final keptTokens = <_IdeaTokens>[];
     var duplicates = 0;
 
     for (final idea in scored) {
-      final tokens = _tokenize('${idea.title} ${idea.hook}');
+      final tokens = _IdeaTokens.of(idea);
       final isDuplicate = keptTokens.any(
-        (other) => _similarity(tokens, other) >= config.duplicateThreshold,
+        (other) => tokens.resembles(other, config.duplicateThreshold),
       );
 
       if (isDuplicate) {
@@ -83,5 +83,38 @@ class IdeaSelector {
     final intersection = a.intersection(b).length;
     final union = a.union(b).length;
     return intersection / union;
+  }
+}
+
+/// An idea's words, kept apart by the part they came from.
+///
+/// Comparing title and hook as one bag hid real duplicates: three ideas about
+/// the same crosswalk button survived a batch because their hooks were worded
+/// differently, and the shared subject was a quarter of a large union. The
+/// title names the subject; the hook is only phrasing, and two videos about
+/// one thing are duplicates however differently they open.
+class _IdeaTokens {
+  const _IdeaTokens(this.title, this.hook);
+
+  factory _IdeaTokens.of(Idea idea) => _IdeaTokens(
+        IdeaSelector._tokenize(idea.title),
+        IdeaSelector._tokenize(idea.hook),
+      );
+
+  final Set<String> title;
+  final Set<String> hook;
+
+  bool resembles(_IdeaTokens other, double threshold) {
+    // The title alone, because it names the subject and nothing else. Judged
+    // together with the hook, a shared subject is a few words inside a large
+    // bag and never reaches the threshold.
+    if (IdeaSelector._similarity(title, other.title) >= threshold) return true;
+
+    // The two together, for a retitled idea whose subject words moved into
+    // the hook. The hook is not compared on its own: it is one sentence, and
+    // two openings can share their wording without sharing a subject.
+    final combined = title.union(hook);
+    final otherCombined = other.title.union(other.hook);
+    return IdeaSelector._similarity(combined, otherCombined) >= threshold;
   }
 }
