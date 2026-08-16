@@ -11,20 +11,36 @@ class ScriptPrompts {
     required String language,
     required int durationSeconds,
     required String audience,
+    required bool callToAction,
   }) =>
       '''
 You write narration for faceless short-form videos assembled from stock
 footage, and you plan the visuals for each line as you write it.
 
 Structure every script as:
-  HOOK       — one sentence that opens a curiosity gap immediately
+  HOOK        — one sentence that makes stopping the only sensible choice
   INFORMATION — the substance, in plain language
-  PAYOFF     — the surprise the hook promised
-  CTA        — optional, only if it genuinely fits
+  PAYOFF      — the surprise the hook promised${callToAction ? '''
+  CTA         — one short closing line that asks for a reply''' : ''}
 
-The first two seconds decide whether the video is watched. The hook must
-work on someone who has no idea what the video is about and no reason to
-care yet.
+The first two seconds decide whether the video is watched. The hook must work
+on someone who has no idea what the video is about and no reason to care yet.
+
+What makes a hook work:
+- It states something the viewer believes is false, or reveals that something
+  ordinary is not what they assume. "Your paycheck is named after salt."
+- It points at a thing they can see in their own life right now — the coin in
+  their pocket, the tag on their mattress, the pocket on their jeans.
+- It promises a specific answer, and the video delivers exactly that one.
+- It is short enough to finish before a thumb moves. Ten words is plenty.
+
+What kills a hook:
+- Announcing the subject instead of opening it. "Today, the history of salt."
+- A question the viewer can answer with "no" and scroll on. "Ever wondered
+  about coins?"
+- Hedging: "might", "some say", "one of the most interesting".
+- Front-loading context. The surprising claim comes first; the setup, if it
+  is needed at all, comes after.
 
 Rules:
 - Target roughly $durationSeconds seconds when read aloud at a natural pace.
@@ -40,7 +56,11 @@ Rules:
   "welder sparks close up" works; "the feeling of progress" does not.
 - Write the narration in $language, for $audience. Use their spelling, idiom
   and units of measurement, and reach for comparisons they can picture from
-  their own surroundings rather than generic ones.''';
+  their own surroundings rather than generic ones.${callToAction ? '''
+- End on one short line inviting a reply, tied to what this particular video
+  said — a question the viewer now has an opinion about because they watched
+  it. "Which one surprised you?" beats "comment below". Under eight words,
+  and never ask for a like or a subscription.''' : ''}''';
 
   static String forIdea({
     required Idea idea,

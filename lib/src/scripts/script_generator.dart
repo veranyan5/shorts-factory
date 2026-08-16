@@ -99,6 +99,7 @@ class ScriptGenerator {
                   language: config.language,
                   durationSeconds: config.video.durationSeconds,
                   audience: config.audience,
+                  callToAction: config.scripts.callToAction,
                 ),
                 prompt: prompt,
                 jsonSchema: ScriptPrompts.schema(),

@@ -95,6 +95,7 @@ class AppConfig {
         maxQueriesPerScene: _int(scriptsNode['max_queries_per_scene'], 5),
         wordsPerSecond: _double(scriptsNode['words_per_second'], 2.6),
         durationTolerance: _double(scriptsNode['duration_tolerance'], 1.2),
+        callToAction: _bool(scriptsNode['call_to_action'], true),
         bannedOpeners: _stringList(
           scriptsNode['banned_openers'],
           ScriptsConfig.defaultBannedOpeners,
@@ -324,6 +325,7 @@ class ScriptsConfig {
     required this.wordsPerSecond,
     required this.durationTolerance,
     required this.bannedOpeners,
+    required this.callToAction,
   });
 
   final int minScenes;
@@ -340,6 +342,13 @@ class ScriptsConfig {
 
   /// Lowercased at parse time so the validator compares like with like.
   final List<String> bannedOpeners;
+
+  /// Whether the narration ends by asking for a reply.
+  ///
+  /// Comments are the strongest signal short-form ranking reacts to, and a
+  /// question tied to what the video just said earns them. A generic "comment
+  /// below" does not, and costs a second of a twenty-five second video.
+  final bool callToAction;
 
   static const defaultBannedOpeners = [
     'hello everyone',

@@ -106,6 +106,7 @@ AppConfig _config() => AppConfig(
         wordsPerSecond: 2.6,
         durationTolerance: 1.2,
         bannedOpeners: const ['hello everyone'],
+        callToAction: false,
       ),
       voice: VoiceConfig(
         provider: 'say',

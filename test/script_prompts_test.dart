@@ -19,10 +19,49 @@ ScriptsConfig _scriptsConfig() => ScriptsConfig(
       maxQueriesPerScene: 5,
       wordsPerSecond: 2.6,
       durationTolerance: 1.2,
+      callToAction: false,
       bannedOpeners: const ['hello everyone', 'did you know'],
     );
 
 void main() {
+  group('the hook instructions', () {
+    final prompt = ScriptPrompts.system(
+      callToAction: true,
+      language: 'English',
+      durationSeconds: 25,
+      audience: 'viewers in the United States',
+    );
+
+    test('says what a working hook does, not just that it must be good', () {
+      // "Write a strong hook" is advice the model already believes it is
+      // following. The rules have to be checkable by the thing reading them.
+      expect(prompt, contains('believes is false'));
+      expect(prompt, contains('their own life'));
+    });
+
+    test('names the failures worth naming', () {
+      expect(prompt, contains('Announcing the subject'));
+      expect(prompt, contains('Hedging'));
+    });
+
+    test('asks for a closing question when the option is on', () {
+      expect(prompt, contains('inviting a reply'));
+      expect(prompt, contains('never ask for a like'));
+    });
+
+    test('says nothing about a call to action when it is off', () {
+      final without = ScriptPrompts.system(
+        callToAction: false,
+        language: 'English',
+        durationSeconds: 25,
+        audience: 'viewers in the United States',
+      );
+
+      expect(without, isNot(contains('inviting a reply')));
+      expect(without, isNot(contains('CTA')));
+    });
+  });
+
   group('schema', () {
     test('is a closed object requiring narration and scenes', () {
       final schema = ScriptPrompts.schema();
@@ -94,6 +133,7 @@ void main() {
 
   test('system prompt mentions the required narrative shape', () {
     final system = ScriptPrompts.system(
+      callToAction: true,
       language: 'English',
       durationSeconds: 25,
       audience: 'viewers in the United States',
@@ -108,6 +148,7 @@ void main() {
     // Ad rates follow the viewer's country, so this is the one lever on RPM
     // that the script itself controls.
     final system = ScriptPrompts.system(
+      callToAction: true,
       language: 'English',
       durationSeconds: 25,
       audience: 'viewers in the United States',

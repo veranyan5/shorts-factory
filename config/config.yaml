@@ -35,6 +35,11 @@ scripts:
   max_queries_per_scene: 5
   words_per_second: 2.6         # narration pace; lower for Russian (~2.0)
   duration_tolerance: 1.2       # reject if the estimate runs 20%+ over target
+  # End the narration by asking for a reply. Comments are the strongest signal
+  # short-form ranking reacts to, and a question about what the video just
+  # said earns them — "comment below" does not, and costs a second of a
+  # twenty-five second video.
+  call_to_action: true
   banned_openers:
     - "hello everyone"
     - "did you know"

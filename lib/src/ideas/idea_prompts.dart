@@ -27,6 +27,13 @@ actually perform:
 - SIMPLICITY: one single claim, understandable with zero prior knowledge.
 - ORIGINALITY: not the fact everyone already repeats about this topic.
 
+A hook earns a stop when it contradicts something the viewer believes, or
+points at a thing within their reach right now — the coin in their pocket,
+the tag on their mattress. It fails when it announces the subject instead of
+opening it ("the history of salt"), when it can be answered "no" and scrolled
+past ("ever wondered about coins?"), or when it hedges with "might", "some
+say" or "one of the most interesting". Ten words is plenty.
+
 Hard rules:
 - Ideas must be grounded in things that are actually true. A later stage will
   fact-check them, and unverifiable ideas get discarded — so do not invent
