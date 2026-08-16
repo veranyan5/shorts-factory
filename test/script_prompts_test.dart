@@ -67,9 +67,12 @@ void main() {
       expect(prompt, contains('Hedging'));
     });
 
-    test('asks for a closing question when the option is on', () {
-      expect(prompt, contains('inviting a reply'));
-      expect(prompt, contains('never ask for a like'));
+    test('asks for a closing question where it fits', () {
+      // A preference, not a rule: a script rejected for the want of a
+      // question is a video that does not exist, which is a worse outcome
+      // than one that simply ends.
+      expect(prompt, contains('Where it fits'));
+      expect(prompt, contains('leave it out'));
     });
 
     test('says nothing about a call to action when it is off', () {

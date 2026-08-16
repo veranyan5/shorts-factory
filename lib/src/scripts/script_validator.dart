@@ -23,7 +23,6 @@ class ScriptValidator {
     }
 
     _checkCoverage(script, problems);
-    _checkCallToAction(script, problems);
     _checkSceneCount(script, problems);
     _checkScenes(script, problems);
     _checkDuration(script, problems);
@@ -34,27 +33,6 @@ class ScriptValidator {
 
   /// The load-bearing rule: the words a scene claims to cover must be the
   /// words the voice will actually read.
-  /// The narration has to end by asking for something.
-  ///
-  /// Checked rather than merely requested: a closing question is the one line
-  /// the model drops first when it is running out of room, and its absence is
-  /// invisible until the video is watched.
-  void _checkCallToAction(Script script, List<String> problems) {
-    if (!scripts.callToAction) return;
-
-    final narration = script.narration.trimRight();
-    if (narration.isEmpty) return;
-
-    // A question mark is the shape a request for a reply takes. Asking for
-    // the words "comment" or "tell me" instead would make every script end
-    // the same way, which is exactly what makes a call to action ignorable.
-    if (!narration.endsWith('?')) {
-      problems.add('the narration does not end by asking the viewer '
-          'anything — close with a short question about what this video '
-          'showed, so there is something to answer in the comments');
-    }
-  }
-
   void _checkCoverage(Script script, List<String> problems) {
     final joined =
         normalizeWhitespace(script.scenes.map((s) => s.text).join(' '));

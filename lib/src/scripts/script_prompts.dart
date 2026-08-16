@@ -73,10 +73,12 @@ Rules:
 - Write the narration in $language, for $audience. Use their spelling, idiom
   and units of measurement, and reach for comparisons they can picture from
   their own surroundings rather than generic ones.${callToAction ? '''
-- End on one short line inviting a reply, tied to what this particular video
-  said — a question the viewer now has an opinion about because they watched
-  it. "Which one surprised you?" beats "comment below". Under eight words,
-  and never ask for a like or a subscription.''' : ''}''';
+- Where it fits, end on one short line inviting a reply, tied to what this
+  particular video said — a question the viewer now has an opinion about
+  because they watched it. "Which one surprised you?" beats "comment below".
+  Under eight words, and never ask for a like or a subscription. When the
+  payoff lands better as a full stop, leave it out: a question bolted on for
+  its own sake is worse than none.''' : ''}''';
 
   static String forIdea({
     required Idea idea,

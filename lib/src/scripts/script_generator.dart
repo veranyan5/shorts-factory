@@ -59,6 +59,15 @@ class ScriptGenerator {
   final LlmProvider llm;
   final Logger log;
 
+  /// How many times one idea is attempted before it is given up on.
+  ///
+  /// Three rather than two because the constraints compound: a first attempt
+  /// rejected for a missing closing question comes back with the question and
+  /// a broken scene split, since rewriting disturbs the verbatim coverage
+  /// rule. The third attempt is where both land together, and on a cheap
+  /// model it costs almost nothing to find out.
+  static const maxAttempts = 3;
+
   /// Judges the finished narration. Deliberately a separate object with its
   /// own provider: a model checking its own work defends it. Null switches
   /// fact checking off.
@@ -89,7 +98,7 @@ class ScriptGenerator {
       List<String> problems = const [];
       Script? accepted;
 
-      for (var attempt = 1; attempt <= 2; attempt++) {
+      for (var attempt = 1; attempt <= maxAttempts; attempt++) {
         final LlmResult result;
         try {
           result = await withRetry(
@@ -163,8 +172,8 @@ class ScriptGenerator {
           }
         }
 
-        if (attempt == 1) {
-          log.warn('Idea ${idea.id} attempt 1 rejected: '
+        if (attempt < maxAttempts) {
+          log.warn('Idea ${idea.id} attempt $attempt rejected: '
               '${problems.join("; ")}');
           prompt = ScriptPrompts.correction(
             previousPrompt: basePrompt,

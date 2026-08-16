@@ -56,66 +56,6 @@ ScriptValidator _validator({ScriptsConfig? scripts, VideoConfig? video}) =>
     );
 
 void main() {
-  group('the closing call to action', () {
-    Script scriptEnding(String narration) => Script(
-          id: 1,
-          ideaId: 1,
-          title: 'T',
-          narration: narration,
-          scenes: [
-            Scene(
-              index: 0,
-              text: narration,
-              description: 'a thing',
-              footageType: 'stock',
-              searchQueries: const ['a thing', 'another thing'],
-            ),
-          ],
-        );
-
-    ScriptValidator validatorWithCta({required bool enabled}) =>
-        ScriptValidator(
-          scripts: ScriptsConfig(
-            minScenes: 1,
-            maxScenes: 6,
-            minQueriesPerScene: 2,
-            maxQueriesPerScene: 5,
-            wordsPerSecond: 2.0,
-            durationTolerance: 1.2,
-            bannedOpeners: const [],
-            callToAction: enabled,
-          ),
-          video: VideoConfig(
-            durationSeconds: 25,
-            resolution: '1080x1920',
-            fps: 30,
-          ),
-        );
-
-    test('a narration ending in a question passes', () {
-      final problems = validatorWithCta(enabled: true)
-          .validate(scriptEnding('Coins have ridges. Which surprised you?'));
-
-      expect(problems.where((p) => p.contains('asking')), isEmpty);
-    });
-
-    test('one that just stops is rejected', () {
-      // This is the line the model drops first when it runs out of room, and
-      // its absence is invisible until the video is watched.
-      final problems = validatorWithCta(enabled: true)
-          .validate(scriptEnding('Coins have ridges. That is all.'));
-
-      expect(problems.any((p) => p.contains('asking')), isTrue);
-    });
-
-    test('nothing is required when the option is off', () {
-      final problems = validatorWithCta(enabled: false)
-          .validate(scriptEnding('Coins have ridges. That is all.'));
-
-      expect(problems.where((p) => p.contains('asking')), isEmpty);
-    });
-  });
-
   test('accepts a well-formed script', () {
     expect(_validator().validate(_validScript()), isEmpty);
   });

@@ -194,7 +194,7 @@ void main() {
     expect(provider.prompts[1], contains('does not reconstruct the narration'));
   });
 
-  test('skips the idea after a second failure, and keeps going', () async {
+  test('gives up on an idea after the last attempt, and keeps going', () async {
     final provider = _FakeProvider([_badReply()]);
     final result = await _generator(provider).generate([_idea(1), _idea(2)]);
 
@@ -202,8 +202,10 @@ void main() {
     expect(result.skipped.length, 2);
     expect(result.skipped.first.ideaId, 1);
     expect(result.skipped.first.reasons, isNotEmpty);
-    // Two ideas x (first attempt + one retry) = 4 calls.
-    expect(provider.prompts.length, 4);
+
+    // Two ideas, each attempted the full number of times. Measured because
+    // the count is what stops a hopeless idea costing money forever.
+    expect(provider.prompts.length, 2 * ScriptGenerator.maxAttempts);
   });
 
   test('accumulates usage across calls', () async {
