@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
+import '../batch/batch_decisions.dart';
 import '../batch/batch_reader.dart';
 import '../config/app_config.dart';
 import '../core/env.dart';
@@ -295,14 +296,7 @@ class Runner {
     // so a leftover file makes the next batch's #1 collide with the last
     // one's: metadata would resume as "already written", and published.json
     // would mark a brand-new video as already uploaded and silently skip it.
-    const metadataFiles = [
-      'scripts.json',
-      'youtube.json',
-      'approvals.json',
-      'published.json',
-      'ideas_selected.json',
-    ];
-    for (final name in metadataFiles) {
+    for (final name in BatchDecisions.batchMetadataFiles) {
       final file = File(p.join(paths.metadataDir, name));
       if (file.existsSync()) file.renameSync(p.join(target, name));
     }
@@ -310,11 +304,7 @@ class Runner {
     // behind, its entries are read as belonging to the new batch: script ids
     // restart, so an old plan decides whether a new script can be shown, and
     // the listing shows one video's title against another's number.
-    for (final name in [
-      'ideas_raw.json',
-      'scripts.json',
-      'footage_plan.json',
-    ]) {
+    for (final name in BatchDecisions.batchStateFiles) {
       final file = File(p.join(paths.stateDir, name));
       if (file.existsSync()) file.renameSync(p.join(target, 'state-$name'));
     }
@@ -937,15 +927,11 @@ class Runner {
       llm?.close();
     }
 
-    // Merged rather than replaced, so a retry does not drop the scripts it
-    // was told not to touch.
-    final merged = <ScriptPlan>[
-      for (final plan in previous.scripts)
-        if (!plans.any((fresh) => fresh.scriptId == plan.scriptId)) plan,
-      ...plans,
-    ]..sort((a, b) => a.scriptId.compareTo(b.scriptId));
+    final mergedPlan =
+        BatchDecisions.mergePlans(previous: previous, fresh: plans);
+    final merged = mergedPlan.scripts;
 
-    FootagePlan(merged).save(paths.footagePlanFile);
+    mergedPlan.save(paths.footagePlanFile);
 
     final renderable =
         merged.where((p) => p.isRenderable(maxWeakScenes: limit)).toList();
@@ -1216,29 +1202,23 @@ class Runner {
 
     final List<Script> queue;
     if (renderAll) {
-      // Rendering over a finished file is destructive: the footage is chosen
-      // afresh, so the video that comes back is a different one, and anything
-      // already approved for upload is gone. Skipping what exists makes the
-      // stage safe to re-run, which is how it is actually used — to fill in
-      // whatever failed last time.
       final reader = BatchReader(paths: paths);
       final titles =
           reader.metadata().map((id, entry) => MapEntry(id, entry.title));
 
-      final done = <Script>[];
-      final todo = <Script>[];
-      for (final script in scripts) {
-        final existing =
-            reader.findVideo(script.id, titles[script.id] ?? script.title);
-        (existing == null || force ? todo : done).add(script);
-      }
+      final decisions = BatchDecisions.renderQueue(
+        scripts: scripts,
+        plan: FootagePlan.load(paths.footagePlanFile),
+        maxWeakScenes: config.footage.maxWeakScenes,
+        force: force,
+        existingVideo: (script) =>
+            reader.findVideo(script.id, titles[script.id] ?? script.title),
+      );
 
-      if (done.isNotEmpty) {
-        log.info('${done.length} already rendered, leaving them alone: '
-            '${done.map((s) => "#${s.id}").join(", ")}. '
-            'Use --force to render them again.');
+      for (final skipped in decisions.where((d) => !d.render)) {
+        log.info('#${skipped.script.id} skipped: ${skipped.reason}');
       }
-      queue = todo;
+      queue = decisions.where((d) => d.render).map((d) => d.script).toList();
     } else if (scriptId == null) {
       queue = [scripts.first];
     } else {
@@ -1344,19 +1324,10 @@ class Runner {
       // Written by --check-footage. Absent means the check was never run, and
       // rendering searches for itself exactly as it always did.
       final footagePlan = FootagePlan.load(paths.footagePlanFile);
-      final weakLimit = config.footage.maxWeakScenes;
 
       for (var i = 0; i < queue.length; i++) {
         final script = queue[i];
         final plan = footagePlan.forScript(script.id);
-
-        if (plan != null && !plan.isRenderable(maxWeakScenes: weakLimit)) {
-          log.warn('#${script.id} skipped: ${plan.weakScenes.length} scene(s) '
-              'have no matching footage. Nothing worth rendering here.');
-          failed[script.id] = 'no usable footage for scenes '
-              '${plan.weakScenes.join(", ")}';
-          continue;
-        }
         if (queue.length > 1) {
           log.say('');
           log.info('[${i + 1}/${queue.length}] #${script.id} '
