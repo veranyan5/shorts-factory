@@ -74,7 +74,9 @@ class Runner {
       logFile: File(paths.logFileFor(DateTime.now())),
     );
 
-    final AppConfig config;
+    // Not final: --auto-topic replaces the subject once a provider exists to
+    // choose one, and everything downstream must see the chosen subject.
+    AppConfig config;
     try {
       config = _applyOverrides(AppConfig.load(paths.configFile), args);
     } on ConfigException catch (e) {
@@ -181,10 +183,44 @@ class Runner {
     }
 
     final llm = createLlmProvider(config, env);
-    _printBanner(config, llm, log);
 
     try {
       await llm.ensureReady();
+
+      // Resolved before the banner, so the banner states the subject the run
+      // will actually use. Printing the configured one first and replacing it
+      // later reads as the flag having been ignored.
+      if (args.flag('auto-topic')) {
+        final chosen = await TopicSuggester(
+          llm: llm,
+          log: log,
+          maxTokens: config.llm.maxTokens,
+        ).suggest(
+          history: TopicHistory.load(paths.topicHistoryFile),
+          audience: config.audience,
+        );
+
+        if (chosen == null) {
+          log.error('Could not choose a subject on its own. Give one with '
+              '--topic "…", or set it in config.yaml.');
+          return ExitCodes.runtimeError;
+        }
+        config = config.copyWith(topic: chosen);
+      }
+
+      // Stages after the ideas stage work on a batch that already exists, and
+      // that batch carries its own subject. Reading it from the config file
+      // instead was wrong twice over: the banner announced a subject the run
+      // was not using, and the resume guards compared saved work against it
+      // and regenerated everything they thought belonged to another batch.
+      if (!args.flag('generate-ideas')) {
+        final batchTopic = _batchTopic();
+        if (batchTopic != null && batchTopic != config.topic) {
+          config = config.copyWith(topic: batchTopic);
+        }
+      }
+
+      _printBanner(config, llm, log);
 
       final onlyIdeas = args.flag('generate-ideas');
       final onlyScripts = args.flag('generate-scripts');
@@ -192,8 +228,7 @@ class Runner {
       final runAll = !onlyIdeas && !onlyScripts && !onlyMetadata;
 
       if (runAll || onlyIdeas) {
-        await _runIdeasStage(config, llm, log,
-            force: args.flag('force'), autoTopic: args.flag('auto-topic'));
+        await _runIdeasStage(config, llm, log, force: args.flag('force'));
       }
       if (runAll || onlyScripts) {
         await _runScriptsStage(config, llm, env, log,
@@ -293,31 +328,10 @@ class Runner {
     LlmProvider llm,
     Logger log, {
     required bool force,
-    bool autoTopic = false,
   }) async {
     final history = TopicHistory.load(paths.topicHistoryFile);
 
-    var config = localConfig;
-    if (autoTopic) {
-      // Without this, "no topic given" meant "use whatever is in the config
-      // file", which is last week's subject — and a repeated subject does not
-      // repeat titles, it repeats the videos in different words, which
-      // nothing reports.
-      final chosen = await TopicSuggester(
-        llm: llm,
-        log: log,
-        maxTokens: config.llm.maxTokens,
-      ).suggest(history: history, audience: config.audience);
-
-      if (chosen == null) {
-        throw PermanentFailure(
-          'Could not choose a subject on its own. Give one with '
-          '--topic "…", or set it in config.yaml.',
-        );
-      }
-      config = config.copyWith(topic: chosen);
-    }
-
+    final config = localConfig;
     _archivePreviousBatch(log, newTopic: config.topic);
     if (history.covers(config.topic)) {
       log.warn('This topic was used before. Ideas already published are '
@@ -1351,6 +1365,21 @@ class Runner {
     if (list is! List) return const [];
 
     return list.whereType<Map<String, dynamic>>().map(Script.fromJson).toList();
+  }
+
+  /// The subject of the batch on disk, as recorded when it was generated.
+  ///
+  /// The selected ideas are the earliest file that carries it, and every later
+  /// stage works on the same batch, so this is the subject in force whatever
+  /// the config file says today.
+  String? _batchTopic() {
+    for (final file in [paths.selectedIdeasFile, paths.scriptsFile]) {
+      final decoded = readJsonFile(file);
+      if (decoded is! Map) continue;
+      final topic = decoded['topic']?.toString();
+      if (topic != null && topic.isNotEmpty) return topic;
+    }
+    return null;
   }
 
   List<Idea>? _loadSelectedIdeas() {
