@@ -116,12 +116,12 @@ Rules for the title:
 - Promise only what the narration delivers. No bait the video does not pay off.
 - No ALL CAPS, no "You won't believe".
 - Do not put the answer in the title if the video's payoff is that answer.
-- Exactly one emoji, or none at all. Put it at the end, and only when it
-  says something the words do not — the subject, or the turn the video takes.
-  A car short might end in a car; a warning might end in a warning sign. Rows
-  of emoji, or one chosen because a title feels bare without it, read as a
-  channel with nothing to say. When nothing fits, leave it out: that is the
-  common case, not the exception.
+- At most two emoji, and only where they say something the words do not —
+  the subject, or the turn the video takes. A car short might end in a car; a
+  warning might end in a warning sign. Two work when they carry two different
+  things, not when the second decorates the first. Anything chosen because a
+  title feels bare without it reads as a channel with nothing to say, so
+  leaving them out is always a fair answer.
 
 Rules for the description:
 - First sentence carries the hook again — it is the only part shown before

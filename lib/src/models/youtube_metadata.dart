@@ -29,6 +29,9 @@ class YoutubeMetadata {
   /// Titles this long already get cut off in the Shorts feed.
   static const comfortableTitleChars = 70;
 
+  /// How many emoji a title may carry.
+  static const maxEmoji = 2;
+
   /// How many emoji [text] contains.
   ///
   /// Counts by codepoint range rather than by grapheme: a flag or a family is
@@ -76,11 +79,11 @@ class YoutubeMetadata {
           '$maxTitleChars YouTube allows');
     }
     final emoji = countEmoji(title);
-    if (emoji > 1) {
-      // One can earn its place. A row of them is the visual signature of a
-      // channel with nothing to say, and it is the failure mode a model falls
-      // into when told emoji are allowed at all.
-      problems.add('the title carries $emoji emoji — keep at most one');
+    if (emoji > maxEmoji) {
+      // A couple can earn their place. A row of them is the visual signature
+      // of a channel with nothing to say, and it is the failure mode a model
+      // falls into when told emoji are allowed at all.
+      problems.add('the title carries $emoji emoji — keep at most $maxEmoji');
     }
 
     if (description.trim().isEmpty) problems.add('description is empty');

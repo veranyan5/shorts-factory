@@ -156,6 +156,10 @@ void main() {
       expect(withTitle('Why brake fluid boils 🚗').validate(), isEmpty);
     });
 
+    test('two pass, when each carries something', () {
+      expect(withTitle('Brake fluid boils 🚗🔥').validate(), isEmpty);
+    });
+
     test('a row of them does not', () {
       final problems = withTitle('Brake fluid 🚗🔥💥').validate();
       expect(problems.any((p) => p.contains('emoji')), isTrue);
