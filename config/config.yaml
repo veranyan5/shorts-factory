@@ -63,7 +63,7 @@ render:
 # Background music. Drop royalty-free tracks into assets/music/ — one is
 # picked per video, ducked under the narration automatically.
 music:
-  enabled: true
+  enabled: false
   volume: 0.12
 
 footage:
