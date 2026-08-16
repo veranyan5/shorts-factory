@@ -44,24 +44,41 @@ class PublishSchedule {
   List<DateTime> nextSlots(int count, {required DateTime from}) {
     if (slots.isEmpty || count <= 0) return const [];
 
+    final earliest = from.add(const Duration(minutes: 15));
     final times = <DateTime>[];
     var day = DateTime(from.year, from.month, from.day);
 
     while (times.length < count) {
-      for (final slot in slots) {
-        if (times.length >= count) break;
+      // A slot must be comfortably ahead: YouTube refuses a time that has
+      // passed, and an upload takes long enough that "now" becomes "just
+      // then" while the batch is still going up.
+      final available = [
+        for (final slot in slots)
+          if (day.add(Duration(minutes: slot)).isAfter(earliest))
+            day.add(Duration(minutes: slot)),
+      ];
 
-        final at = day.add(Duration(minutes: slot));
-        // A slot must be comfortably ahead: YouTube refuses a time in the
-        // past, and an upload takes long enough that "now" becomes "just
-        // then" while the batch is still going up.
-        if (at.isAfter(from.add(const Duration(minutes: 15)))) {
-          times.add(at);
-        }
-      }
+      times.addAll(_spread(available, count - times.length));
       day = day.add(const Duration(days: 1));
     }
 
     return times;
+  }
+
+  /// Picks [wanted] of [available], spread across the whole list.
+  ///
+  /// Taking the first few instead would pile a small batch into the opening
+  /// hours of the day and leave the rest of the window empty — which is the
+  /// wrong half of the day to be publishing into, and gets worse the denser
+  /// the slots are. Spreading means the schedule works for eight videos and
+  /// for twenty-four without being rewritten in between.
+  static List<DateTime> _spread(List<DateTime> available, int wanted) {
+    if (available.isEmpty || wanted <= 0) return const [];
+    if (wanted >= available.length) return available;
+
+    final step = available.length / wanted;
+    return [
+      for (var i = 0; i < wanted; i++) available[(i * step).floor()],
+    ];
   }
 }

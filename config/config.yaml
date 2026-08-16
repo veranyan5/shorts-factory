@@ -139,19 +139,54 @@ llm:
 #
 # Times are local. These ten are spread across the hours a United States
 # audience is awake, converted to Yerevan time (UTC+4).
+# When approved videos become visible.
+#
+# The upload happens at once; the release does not. Videos published together
+# compete for the same viewers in the same feed, and the first hours after a
+# release are when YouTube decides how far to push a short.
+#
+# A dense grid rather than one slot per video: a batch is spread across the
+# whole window whatever its size, so the same list serves eight videos and
+# thirty without being rewritten. Times are local (Yerevan, UTC+4); the
+# comments give the US East equivalent, which is the audience being aimed at.
 schedule:
   enabled: true
   slots:
+    - "14:00"   # 06:00 US East
     - "14:30"   # 06:30 US East
-    - "16:00"   # 08:00
-    - "19:30"   # 11:30
-    - "21:00"   # 13:00
-    - "23:00"   # 15:00
-    - "00:30"   # 16:30
-    - "02:00"   # 18:00
-    - "03:30"   # 19:30
-    - "05:00"   # 21:00
-    - "06:30"   # 22:30
+    - "15:00"   # 07:00 US East
+    - "15:30"   # 07:30 US East
+    - "16:00"   # 08:00 US East
+    - "16:30"   # 08:30 US East
+    - "17:00"   # 09:00 US East
+    - "17:30"   # 09:30 US East
+    - "18:00"   # 10:00 US East
+    - "18:30"   # 10:30 US East
+    - "19:00"   # 11:00 US East
+    - "19:30"   # 11:30 US East
+    - "20:00"   # 12:00 US East
+    - "20:30"   # 12:30 US East
+    - "21:00"   # 13:00 US East
+    - "21:30"   # 13:30 US East
+    - "22:00"   # 14:00 US East
+    - "22:30"   # 14:30 US East
+    - "23:00"   # 15:00 US East
+    - "23:30"   # 15:30 US East
+    - "00:00"   # 16:00 US East
+    - "00:30"   # 16:30 US East
+    - "01:00"   # 17:00 US East
+    - "01:30"   # 17:30 US East
+    - "02:00"   # 18:00 US East
+    - "02:30"   # 18:30 US East
+    - "03:00"   # 19:00 US East
+    - "03:30"   # 19:30 US East
+    - "04:00"   # 20:00 US East
+    - "04:30"   # 20:30 US East
+    - "05:00"   # 21:00 US East
+    - "05:30"   # 21:30 US East
+    - "06:00"   # 22:00 US East
+    - "06:30"   # 22:30 US East
+    - "07:00"   # 23:00 US East
 
 network:
   retry_count: 4

@@ -28,6 +28,49 @@ void main() {
     });
   });
 
+  group('a batch smaller than the day', () {
+    // Twelve slots across a day, so a batch of three has room to be spread.
+    final dense = PublishSchedule.parse([
+      '08:00', '09:00', '10:00', '11:00', '12:00', '13:00',
+      '14:00', '15:00', '16:00', '17:00', '18:00', '19:00',
+    ]);
+
+    test('is spread across the window, not piled at the start', () {
+      // Taking the first three would publish everything before lunch and
+      // leave the rest of the day empty — the wrong half to publish into.
+      final times = dense.nextSlots(3, from: DateTime(2026, 8, 17, 6));
+
+      expect(times.first.hour, 8);
+      expect(times.last.hour, greaterThan(14),
+          reason: 'the last of three belongs late in the window');
+    });
+
+    test('a batch as large as the day uses every slot', () {
+      final times = dense.nextSlots(12, from: DateTime(2026, 8, 17, 6));
+
+      expect(times, hasLength(12));
+      expect(times.map((t) => t.hour), List.generate(12, (i) => 8 + i));
+    });
+
+    test('a batch larger than the day rolls into the next one', () {
+      final times = dense.nextSlots(14, from: DateTime(2026, 8, 17, 6));
+
+      expect(times, hasLength(14));
+      expect(times.last.day, 18);
+    });
+
+    test('growth needs no rewriting of the slots', () {
+      // The point of spreading: the same list serves a batch of four and a
+      // batch of twelve.
+      for (final size in [4, 8, 12]) {
+        final times = dense.nextSlots(size, from: DateTime(2026, 8, 17, 6));
+
+        expect(times, hasLength(size), reason: '$size videos');
+        expect(times.first.hour, 8, reason: '$size videos start early');
+      }
+    });
+  });
+
   group('handing out slots', () {
     final schedule = PublishSchedule.parse(['09:00', '13:00', '18:00']);
 
