@@ -28,11 +28,18 @@ class _PipelineBarState extends State<PipelineBar> {
     super.dispose();
   }
 
-  /// The topic is passed as a flag rather than written into config.yaml:
-  /// an override leaves the file the user maintains by hand untouched.
+  /// What the topic field means for the run.
+  ///
+  /// Empty means "choose one", not "use whatever is in config.yaml". The file
+  /// holds whatever topic was set last, so falling back to it silently
+  /// repeated an earlier batch — same subjects, different wording, and
+  /// nothing to say it had happened.
+  ///
+  /// A typed topic is passed as a flag rather than written into the file, so
+  /// the one the user maintains by hand is left alone.
   List<String> get _topicArgs {
     final text = _topic.text.trim();
-    return text.isEmpty ? const [] : ['--topic', text];
+    return text.isEmpty ? const ['--auto-topic'] : ['--topic', text];
   }
 
   Future<void> _run(Future<void> Function() action) async {
@@ -62,7 +69,7 @@ class _PipelineBarState extends State<PipelineBar> {
                       isDense: true,
                       border: OutlineInputBorder(),
                       labelText: 'Topic for the next batch',
-                      hintText: 'Leave empty to use config.yaml',
+                      hintText: 'Leave empty and one will be chosen for you',
                     ),
                   ),
                 ),

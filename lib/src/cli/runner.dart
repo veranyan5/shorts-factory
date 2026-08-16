@@ -14,6 +14,7 @@ import '../ideas/idea_generator.dart';
 import '../facts/fact_checker.dart';
 import '../ideas/idea_selector.dart';
 import '../ideas/topic_history.dart';
+import '../ideas/topic_suggester.dart';
 import '../llm/llm_factory.dart';
 import '../llm/llm_provider.dart';
 import '../footage/clip_selector.dart';
@@ -191,7 +192,8 @@ class Runner {
       final runAll = !onlyIdeas && !onlyScripts && !onlyMetadata;
 
       if (runAll || onlyIdeas) {
-        await _runIdeasStage(config, llm, log, force: args.flag('force'));
+        await _runIdeasStage(config, llm, log,
+            force: args.flag('force'), autoTopic: args.flag('auto-topic'));
       }
       if (runAll || onlyScripts) {
         await _runScriptsStage(config, llm, env, log,
@@ -287,14 +289,36 @@ class Runner {
   // --- Stages ---------------------------------------------------------------
 
   Future<void> _runIdeasStage(
-    AppConfig config,
+    AppConfig localConfig,
     LlmProvider llm,
     Logger log, {
     required bool force,
+    bool autoTopic = false,
   }) async {
-    _archivePreviousBatch(log, newTopic: config.topic);
-
     final history = TopicHistory.load(paths.topicHistoryFile);
+
+    var config = localConfig;
+    if (autoTopic) {
+      // Without this, "no topic given" meant "use whatever is in the config
+      // file", which is last week's subject — and a repeated subject does not
+      // repeat titles, it repeats the videos in different words, which
+      // nothing reports.
+      final chosen = await TopicSuggester(
+        llm: llm,
+        log: log,
+        maxTokens: config.llm.maxTokens,
+      ).suggest(history: history, audience: config.audience);
+
+      if (chosen == null) {
+        throw PermanentFailure(
+          'Could not choose a subject on its own. Give one with '
+          '--topic "…", or set it in config.yaml.',
+        );
+      }
+      config = config.copyWith(topic: chosen);
+    }
+
+    _archivePreviousBatch(log, newTopic: config.topic);
     if (history.covers(config.topic)) {
       log.warn('This topic was used before. Ideas already published are '
           'excluded, but a fresh topic gives the model more room.');
@@ -1455,6 +1479,12 @@ class Runner {
         'generate-metadata',
         negatable: false,
         help: 'Write YouTube titles, descriptions and hashtags.',
+      )
+      ..addFlag(
+        'auto-topic',
+        negatable: false,
+        help: 'Choose a subject the history has not covered yet, instead of '
+            'the one in config.yaml.',
       )
       ..addFlag(
         'check-footage',
