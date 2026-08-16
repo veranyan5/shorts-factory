@@ -11,6 +11,7 @@ import '../core/json_io.dart';
 import '../core/logger.dart';
 import '../core/paths.dart';
 import '../core/retry.dart';
+import '../ideas/idea_deduplicator.dart';
 import '../ideas/idea_generator.dart';
 import '../facts/fact_checker.dart';
 import '../ideas/idea_selector.dart';
@@ -387,15 +388,26 @@ class Runner {
 
     final selection = IdeaSelector(config.ideas).select(rawIdeas);
 
+    // Word overlap has already dropped the retitled repeats. What it cannot
+    // reach is the same video written in different words, which is how three
+    // ideas about one crosswalk button once survived a batch of ten — so the
+    // shortlist is read once before anything is written against it.
+    final deduped = await IdeaDeduplicator(
+      llm: llm,
+      log: log,
+      maxTokens: config.llm.maxTokens,
+    ).deduplicate(selection.selected);
+
     writeJsonFile(paths.selectedIdeasFile, {
       'topic': config.topic,
       'language': config.language,
       'provider': llm.id,
       'selected_at': DateTime.now().toIso8601String(),
       'considered': rawIdeas.length,
-      'duplicates_removed': selection.duplicatesRemoved,
-      'count': selection.selected.length,
-      'ideas': selection.selected.map((idea) => idea.toJson()).toList(),
+      'duplicates_removed': selection.duplicatesRemoved +
+          (selection.selected.length - deduped.length),
+      'count': deduped.length,
+      'ideas': deduped.map((idea) => idea.toJson()).toList(),
     });
 
     // Recorded here rather than after rendering: what must not be repeated is
@@ -405,14 +417,14 @@ class Runner {
         .withRun(TopicRun(
           topic: config.topic,
           at: DateTime.now(),
-          titles: selection.selected.map((idea) => idea.title).toList(),
+          titles: deduped.map((idea) => idea.title).toList(),
         ))
         .save(paths.topicHistoryFile);
 
     log.info('Removed ${selection.duplicatesRemoved} near-duplicate idea(s).');
     log.say('');
-    log.say('Top ${selection.selected.length} ideas:');
-    for (final idea in selection.selected) {
+    log.say('Top ${deduped.length} ideas:');
+    for (final idea in deduped) {
       log.say('  ${idea.id.toString().padLeft(2)}. '
           '[${idea.finalScore.toStringAsFixed(1)}] ${idea.title}');
       log.say('      hook: "${idea.hook}"');
