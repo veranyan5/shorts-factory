@@ -117,6 +117,47 @@ void main() {
     });
   });
 
+  group('scheduling a publish time', () {
+    test('is sent as RFC 3339 in UTC', () {
+      // A local time without an offset would land hours from where it was
+      // meant to, and nothing would report an error.
+      final at = DateTime.utc(2026, 8, 17, 9, 5, 3);
+
+      expect(YoutubeUploader.formatPublishAt(at), '2026-08-17T09:05:03Z');
+    });
+
+    test('a local time is converted, not relabelled', () {
+      final local = DateTime(2026, 8, 17, 14, 30);
+      final formatted = YoutubeUploader.formatPublishAt(local);
+
+      final expected = local.toUtc();
+      expect(formatted, endsWith('Z'));
+      expect(
+        formatted,
+        '${expected.year}-08-17T'
+            '${expected.hour.toString().padLeft(2, "0")}:30:00Z',
+      );
+    });
+  });
+
+  group('explaining a refusal', () {
+    test('names the channel limit, which no project setting changes', () {
+      // The obvious reading — "quota" — sends people to Cloud Console, where
+      // the number they find is fine and tells them nothing.
+      const body = '{"error":{"code":400,"errors":['
+          '{"reason":"uploadLimitExceeded"}]}}';
+
+      final message = YoutubeUploader.explainRefusal(400, body);
+      expect(message, contains('channel'));
+      expect(message, contains('not the API quota'));
+    });
+
+    test('passes anything else through unchanged', () {
+      final message = YoutubeUploader.explainRefusal(400, 'odd body');
+      expect(message, contains('odd body'));
+    });
+  });
+
   group('explaining a 401', () {
     // The generic reading of this sends people round the sign-in loop
     // forever, when the account simply has no channel.

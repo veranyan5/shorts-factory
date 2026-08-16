@@ -118,6 +118,7 @@ AppConfig _config() => AppConfig(
         kokoroVoice: 'am_michael',
         kokoroSpeed: 1.0,
       ),
+      schedule: ScheduleConfig(enabled: false, slots: const []),
       factCheck: FactCheckConfig(
         enabled: false,
         provider: 'mock',

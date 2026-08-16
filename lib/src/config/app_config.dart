@@ -15,6 +15,7 @@ class AppConfig {
     required this.voice,
     required this.footage,
     required this.factCheck,
+    required this.schedule,
     required this.render,
     required this.llm,
     required this.network,
@@ -34,6 +35,7 @@ class AppConfig {
   final VoiceConfig voice;
   final FootageConfig footage;
   final FactCheckConfig factCheck;
+  final ScheduleConfig schedule;
   final RenderConfig render;
   final LlmConfig llm;
   final NetworkConfig network;
@@ -59,6 +61,7 @@ class AppConfig {
     final voiceNode = _asMap(root['voice']);
     final footageNode = _asMap(root['footage']);
     final factNode = _asMap(root['fact_check']);
+    final scheduleNode = _asMap(root['schedule']);
     final renderNode = _asMap(root['render']);
     final musicNode = _asMap(root['music']);
     final llmNode = _asMap(root['llm']);
@@ -125,6 +128,10 @@ class AppConfig {
         claudeModel:
             _string(footageNode['claude_model'], 'claude-haiku-4-5'),
         ollamaModel: _string(footageNode['ollama_model'], 'gemma3:12b'),
+      ),
+      schedule: ScheduleConfig(
+        enabled: _bool(scheduleNode['enabled'], false),
+        slots: _stringList(scheduleNode['slots'], const []),
       ),
       factCheck: FactCheckConfig(
         enabled: _bool(factNode['enabled'], true),
@@ -244,6 +251,7 @@ class AppConfig {
       video: video,
       scripts: scripts,
       factCheck: factCheck,
+      schedule: schedule,
       voice: voiceProvider == null
           ? voice
           : voice.copyWith(provider: voiceProvider),
@@ -417,6 +425,20 @@ class FootageConfig {
 /// Deliberately its own provider and model rather than reusing `llm`: a model
 /// asked to check its own work defends it, because the same gap in knowledge
 /// that produced the invented detail also makes it look correct on review.
+/// When approved videos become visible.
+///
+/// Uploading a batch takes seconds; releasing it should not. Videos published
+/// together compete in the same feed, and a channel posting ten things at once
+/// reads as automated to viewers as much as to YouTube.
+class ScheduleConfig {
+  ScheduleConfig({required this.enabled, required this.slots});
+
+  final bool enabled;
+
+  /// Times of day in the operator's own timezone, as `HH:MM`.
+  final List<String> slots;
+}
+
 class FactCheckConfig {
   FactCheckConfig({
     required this.enabled,

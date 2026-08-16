@@ -137,7 +137,10 @@ class BatchStore extends ChangeNotifier {
   /// upload rather than aborting it — an aborted upload spends quota for
   /// nothing and can leave the log unwritten, which becomes a duplicate on
   /// the next run.
-  Future<void> publishApproved({required String privacy}) async {
+  Future<void> publishApproved({
+    required String privacy,
+    List<DateTime> slots = const [],
+  }) async {
     if (isPublishing) return;
 
     final queue = pendingUpload;
@@ -171,7 +174,9 @@ class BatchStore extends ChangeNotifier {
     final metadata = BatchReader(paths: paths).metadata();
 
     try {
+      var index = -1;
       for (final video in queue) {
+        index++;
         if (_cancelRequested) {
           log.warn('Stopped. ${published.length} uploaded.');
           break;
@@ -185,6 +190,7 @@ class BatchStore extends ChangeNotifier {
             () => uploader.upload(
               metadata: metadata[video.scriptId]!,
               videoPath: video.videoPath!,
+              publishAt: index < slots.length ? slots[index] : null,
             ),
             maxAttempts: 3,
             log: log,

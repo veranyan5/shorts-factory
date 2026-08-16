@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shorts_factory/shorts_factory.dart';
 
 import 'batch_store.dart';
 
@@ -14,6 +15,21 @@ class PublishPanel extends StatefulWidget {
 
 class _PublishPanelState extends State<PublishPanel> {
   String _privacy = 'private';
+  bool _scheduled = true;
+
+  /// Slots the operator can spread a batch across, in local time.
+  ///
+  /// Publishing ten videos in the same second puts them in competition with
+  /// each other, and reads as automated to viewers as much as to YouTube.
+  static const _defaultSlots = [
+    '14:30', '16:00', '19:30', '21:00', '23:00',
+    '00:30', '02:00', '03:30', '05:00', '06:30',
+  ];
+
+  List<DateTime> _slotsFor(int count) => _scheduled
+      ? PublishSchedule.parse(_defaultSlots)
+          .nextSlots(count, from: DateTime.now())
+      : const [];
 
   @override
   Widget build(BuildContext context) {
@@ -52,16 +68,49 @@ class _PublishPanelState extends State<PublishPanel> {
                 FilledButton.icon(
                   onPressed: queue.isEmpty
                       ? null
-                      : () => store.publishApproved(privacy: _privacy),
+                      : () => store.publishApproved(
+                            privacy: _privacy,
+                            slots: _slotsFor(queue.length),
+                          ),
                   icon: const Icon(Icons.cloud_upload),
                   label: Text('Upload ${queue.length}'),
                 ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Switch(
+                value: _scheduled,
+                onChanged: store.isPublishing
+                    ? null
+                    : (value) => setState(() => _scheduled = value),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Release on a schedule'),
+                    Text(
+                      _scheduled && queue.isNotEmpty
+                          ? 'First at ${_describe(_slotsFor(queue.length).first)}'
+                            ', then one per slot.'
+                          : 'All of them go live as soon as they finish '
+                            'uploading.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           Text(
-            'An API project that has not passed Google\'s audit has every '
-            'upload forced to private, whatever is chosen here.',
+            'Scheduling does not lift the channel\'s own daily upload limit — '
+            'the video is still uploaded now, only released later. An API '
+            'project that has not passed Google\'s audit also has every '
+            'upload forced to private.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 20),
@@ -86,6 +135,17 @@ class _PublishPanelState extends State<PublishPanel> {
       ),
     );
   }
+}
+
+String _describe(DateTime at) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  final today = DateTime.now();
+  final sameDay = at.year == today.year &&
+      at.month == today.month &&
+      at.day == today.day;
+
+  final time = '${two(at.hour)}:${two(at.minute)}';
+  return sameDay ? time : '$time on ${two(at.day)}.${two(at.month)}';
 }
 
 class _QueueRow extends StatelessWidget {

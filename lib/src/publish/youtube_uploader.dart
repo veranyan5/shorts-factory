@@ -91,9 +91,15 @@ class YoutubeUploader {
       'https://www.googleapis.com/upload/youtube/v3/videos';
 
   /// Uploads [videoPath] and returns the created video.
+  /// Uploads [videoPath].
+  ///
+  /// [publishAt] schedules the moment the video becomes visible. YouTube only
+  /// honours it on a private upload — a public video has nothing left to
+  /// schedule — so privacy is forced for those, whatever was configured.
   Future<PublishedVideo> upload({
     required YoutubeMetadata metadata,
     required String videoPath,
+    DateTime? publishAt,
   }) async {
     final file = File(videoPath);
     if (!file.existsSync()) {
@@ -120,10 +126,11 @@ class YoutubeUploader {
           'categoryId': categoryId,
         },
         'status': {
-          'privacyStatus': privacyStatus,
+          'privacyStatus': publishAt == null ? privacyStatus : 'private',
           // Required by law in several markets; the API rejects an upload
           // that does not state it either way.
           'selfDeclaredMadeForKids': false,
+          if (publishAt != null) 'publishAt': formatPublishAt(publishAt),
         },
       }),
     );
@@ -142,9 +149,7 @@ class YoutubeUploader {
       throw TransientFailure('YouTube returned ${start.statusCode}.');
     }
     if (start.statusCode != 200) {
-      throw PermanentFailure(
-        'YouTube refused the upload (${start.statusCode}): ${start.body}',
-      );
+      throw PermanentFailure(explainRefusal(start.statusCode, start.body));
     }
 
     final location = start.headers['location'];
@@ -185,6 +190,19 @@ class YoutubeUploader {
     );
   }
 
+  /// Formats a publish time the way the API expects it.
+  ///
+  /// RFC 3339 in UTC. Sending a local time without an offset would schedule
+  /// the video hours away from where it was meant to land, and nothing would
+  /// report an error — it would simply appear at the wrong time.
+  static String formatPublishAt(DateTime at) {
+    final utc = at.toUtc();
+    String two(int n) => n.toString().padLeft(2, '0');
+
+    return '${utc.year}-${two(utc.month)}-${two(utc.day)}'
+        'T${two(utc.hour)}:${two(utc.minute)}:${two(utc.second)}Z';
+  }
+
   /// Turns Google's 401 into something that names the actual problem.
   ///
   /// The generic "rejected the token" reading sends people round the
@@ -208,6 +226,18 @@ class YoutubeUploader {
         return 'YouTube returned 401'
             '${reason == null ? '' : ' ($reason)'}: $body';
     }
+  }
+
+  /// Explains a refusal in terms of what actually has to change.
+  static String explainRefusal(int status, String body) {
+    if (_errorReason(body) == 'uploadLimitExceeded') {
+      return 'The channel has hit its own daily upload limit — this is a '
+          'YouTube limit on the channel, not the API quota in Cloud Console, '
+          'and no project setting affects it. It counts a rolling 24 hours, '
+          'and it is tighter on young channels and on bursts of uploads. '
+          'Wait for it to roll off, or put the rest up by hand.';
+    }
+    return 'YouTube refused the upload ($status): $body';
   }
 
   static String? _errorReason(String body) {

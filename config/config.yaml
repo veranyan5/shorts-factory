@@ -123,6 +123,28 @@ llm:
   max_tokens: 8000
   effort: "low" # low | medium | high | xhigh | max — controls thinking depth and cost
 
+# When approved videos become visible.
+#
+# The upload happens at once; the release does not. Ten videos published in
+# the same second compete in the same feed, and a channel doing that reads as
+# automated — to viewers as much as to YouTube's own spam checks.
+#
+# Times are local. These ten are spread across the hours a United States
+# audience is awake, converted to Yerevan time (UTC+4).
+schedule:
+  enabled: true
+  slots:
+    - "14:30"   # 06:30 US East
+    - "16:00"   # 08:00
+    - "19:30"   # 11:30
+    - "21:00"   # 13:00
+    - "23:00"   # 15:00
+    - "00:30"   # 16:30
+    - "02:00"   # 18:00
+    - "03:30"   # 19:30
+    - "05:00"   # 21:00
+    - "06:30"   # 22:30
+
 network:
   retry_count: 4
   timeout_seconds: 180

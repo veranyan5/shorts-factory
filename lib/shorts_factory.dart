@@ -34,6 +34,7 @@ export 'src/scripts/script_generator.dart';
 export 'src/scripts/script_prompts.dart';
 export 'src/publish/handoff.dart';
 export 'src/publish/metadata_generator.dart';
+export 'src/publish/publish_schedule.dart';
 export 'src/publish/review.dart';
 export 'src/publish/youtube_auth.dart';
 export 'src/publish/youtube_uploader.dart';

@@ -25,6 +25,7 @@ import '../models/script.dart';
 import '../models/youtube_metadata.dart';
 import '../publish/handoff.dart';
 import '../publish/metadata_generator.dart';
+import '../publish/publish_schedule.dart';
 import '../publish/review.dart';
 import '../publish/youtube_auth.dart';
 import '../publish/youtube_uploader.dart';
@@ -133,6 +134,7 @@ class Runner {
     if (args.flag('publish')) {
       try {
         await _runPublishStage(
+          config,
           env,
           log,
           videoDir: args.option('videos'),
@@ -617,6 +619,7 @@ class Runner {
 
   /// Uploads what the review approved, and nothing else.
   Future<void> _runPublishStage(
+    AppConfig config,
     Env env,
     Logger log, {
     String? videoDir,
@@ -673,6 +676,17 @@ class Runner {
       privacyStatus: privacy,
     );
 
+    // Assigned before the first upload so the whole batch lands on a known
+    // set of times, rather than drifting with however long each one takes.
+    final schedule = config.schedule.enabled
+        ? PublishSchedule.parse(config.schedule.slots)
+        : const PublishSchedule([]);
+    final slots = schedule.nextSlots(todo.length, from: DateTime.now());
+    if (slots.isNotEmpty) {
+      log.info('Scheduling ${slots.length} video(s); the first goes live at '
+          '${slots.first}.');
+    }
+
     final results = Map<int, PublishedVideo>.from(published);
     try {
       for (var i = 0; i < todo.length; i++) {
@@ -686,7 +700,11 @@ class Runner {
         log.info('[${i + 1}/${todo.length}] uploading "${entry.title}"');
         try {
           final video = await withRetry(
-            () => uploader.upload(metadata: entry, videoPath: path),
+            () => uploader.upload(
+              metadata: entry,
+              videoPath: path,
+              publishAt: i < slots.length ? slots[i] : null,
+            ),
             maxAttempts: 3,
             log: log,
             label: 'upload of #${entry.scriptId}',
