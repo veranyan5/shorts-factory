@@ -79,6 +79,10 @@ class ShortBuilder {
               usedClipIds: usedClipIds,
             );
 
+      // The medium travels in the file name, so a rerun that reads the plan
+      // instead of searching still knows what it is looking at.
+      var isStill = clipPath != null && _looksLikeStill(clipPath);
+
       if (clipPath == null) {
         // A black screen is the worst thing this pipeline can publish: it
         // reads as a broken video, not as a stylistic choice. Showing an
@@ -90,6 +94,7 @@ class ShortBuilder {
             .toList();
         if (earlier.isNotEmpty) {
           clipPath = earlier.last;
+          isStill = _looksLikeStill(clipPath);
           log.warn('Scene ${scene.index}: no footage found, reusing the '
               'previous scene\'s clip rather than going black.');
         } else {
@@ -102,7 +107,7 @@ class ShortBuilder {
       // the scene inside it is the same black screen from the viewer's side
       // as having no footage at all.
       var startAt = 0.0;
-      if (clipPath != null) {
+      if (clipPath != null && !isStill) {
         startAt = await ffmpeg.leadingBlackSeconds(clipPath);
         if (startAt > 0) {
           log.debug('Scene ${scene.index}: clip opens on '
@@ -115,6 +120,7 @@ class ShortBuilder {
         voice: voice,
         clipPath: clipPath,
         clipStartSeconds: startAt,
+        isStill: isStill,
       ));
     }
 
@@ -213,14 +219,35 @@ class ShortBuilder {
     return download(best, usedClipIds: usedClipIds);
   }
 
+  /// Keeps a photograph's own format, since ffmpeg decides how to read it
+  /// from the extension.
+  static String _stillExtension(String url) {
+    final lower = url.toLowerCase();
+    if (lower.contains('.png')) return '.png';
+    return '.jpg';
+  }
+
+  /// Whether a downloaded file is a photograph.
+  ///
+  /// Read from the extension the download gave it rather than carried in
+  /// state, so a rerun that skips searching still gets it right.
+  static bool _looksLikeStill(String path) {
+    final lower = path.toLowerCase();
+    return lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png');
+  }
+
   /// Fetches the clip the pre-render check settled on.
   Future<String?> _downloadPlanned(
     ScenePlan planned, {
     required Set<String> usedClipIds,
   }) {
+    // `source:medium:id`, as StockClip.key writes it.
     final parts = planned.clipKey.split(':');
     final source = parts.first;
-    final id = int.tryParse(parts.length > 1 ? parts[1] : '') ?? 0;
+    final isStill = parts.length > 2 && parts[1] == 'photo';
+    final id = int.tryParse(parts.last) ?? 0;
 
     return download(
       ScoredClip(
@@ -233,6 +260,7 @@ class ShortBuilder {
           durationSeconds: 0,
           keywords: planned.slug,
           source: source,
+          isStill: isStill,
         ),
         query: '',
         score: planned.score,
@@ -246,8 +274,9 @@ class ShortBuilder {
     ScoredClip best, {
     required Set<String> usedClipIds,
   }) async {
-    final target =
-        '${paths.footageDir}/${best.clip.source}_${best.clip.id}.mp4';
+    final target = '${paths.footageDir}/${best.clip.source}_'
+        '${best.clip.isStill ? "photo" : "video"}_${best.clip.id}'
+        '${best.clip.isStill ? _stillExtension(best.clip.url) : ".mp4"}';
     try {
       await withRetry(
         // Downloading is a plain GET of the clip URL, so whichever client is

@@ -36,6 +36,7 @@ class FootageScout {
     required this.log,
     this.pixabay,
     this.selector,
+    this.includeStills = true,
   });
 
   final PexelsClient pexels;
@@ -47,6 +48,9 @@ class FootageScout {
   /// When set, the model re-ranks the shortlist instead of trusting word
   /// overlap alone.
   final LlmClipSelector? selector;
+
+  /// Whether photographs join the video in the candidate pool.
+  final bool includeStills;
 
   /// Searches, scores and picks the clip for [scene] without downloading it.
   ///
@@ -63,29 +67,41 @@ class FootageScout {
     for (final query in scene.searchQueries) {
       final found = <StockClip>[];
 
-      // One library failing must not cost the scene the other one's results.
-      try {
-        found.addAll(await withRetry(
-          () => pexels.search(query, perPage: 15),
-          maxAttempts: 3,
-          log: log,
-          label: 'pexels "$query"',
-        ));
-      } on PermanentFailure catch (e) {
-        log.warn('Pexels search failed for "$query": ${e.message}');
+      // Each search is caught on its own: one library or one medium failing
+      // must not cost the scene everything the others found.
+      Future<void> collect(
+        String label,
+        Future<List<StockClip>> Function() search,
+      ) async {
+        try {
+          found.addAll(await withRetry(
+            search,
+            maxAttempts: 3,
+            log: log,
+            label: '$label "$query"',
+          ));
+        } on PermanentFailure catch (e) {
+          log.warn('$label search failed for "$query": ${e.message}');
+        }
       }
+
+      await collect('pexels', () => pexels.search(query, perPage: 15));
 
       final second = pixabay;
       if (second != null) {
-        try {
-          found.addAll(await withRetry(
-            () => second.search(query, perPage: 15),
-            maxAttempts: 3,
-            log: log,
-            label: 'pixabay "$query"',
-          ));
-        } on PermanentFailure catch (e) {
-          log.warn('Pixabay search failed for "$query": ${e.message}');
+        await collect('pixabay', () => second.search(query, perPage: 15));
+      }
+
+      // Photographs, searched alongside the video. The video shelves are
+      // thin for anything specific — a named part, a particular machine —
+      // and a still of the right subject illustrates a line that a moving
+      // clip of the wrong one does not.
+      if (includeStills) {
+        await collect('pexels photos',
+            () => pexels.searchPhotos(query, perPage: 10));
+        if (second != null) {
+          await collect('pixabay photos',
+              () => second.searchImages(query, perPage: 10));
         }
       }
 

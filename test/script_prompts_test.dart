@@ -24,6 +24,29 @@ ScriptsConfig _scriptsConfig() => ScriptsConfig(
     );
 
 void main() {
+  group('the footage query instructions', () {
+    final prompt = ScriptPrompts.system(
+      callToAction: true,
+      language: 'English',
+      durationSeconds: 25,
+      audience: 'viewers in the United States',
+    );
+
+    test('rules out the shots stock libraries do not hold', () {
+      // Measured on a real batch: three scripts of seven were unusable
+      // because their scenes asked for diagrams, thermal views and staged
+      // danger — none of which anyone films for stock.
+      expect(prompt, contains('diagrams'));
+      expect(prompt, contains('thermal'));
+      expect(prompt, contains('nobody stages that for stock'));
+    });
+
+    test('says what to do instead of inventing a shot', () {
+      expect(prompt, contains('name the wider thing it'));
+      expect(prompt, contains('mechanic inspecting tyre'));
+    });
+  });
+
   group('the hook instructions', () {
     final prompt = ScriptPrompts.system(
       callToAction: true,

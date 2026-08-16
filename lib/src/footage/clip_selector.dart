@@ -110,6 +110,11 @@ what is actually in the footage, not by shared words: a clip about weaving
 textile does not illustrate weaving plants, and a clip of a city river does
 not illustrate a jungle river.
 
+Some candidates are photographs rather than video. A photograph is shown with
+a slow camera move across it, so it is a real option — prefer a photograph of
+the right subject over a video of the wrong one, and a video over a
+photograph when both show the subject.
+
 Prefer literal depictions of the subject. Where nothing literal exists, an
 atmospheric shot of the right place, material or mood is acceptable. A clip
 that would confuse or mislead the viewer is not — if every option is like
@@ -129,7 +134,7 @@ that, say so instead of choosing one.''';
     for (var i = 0; i < shortlist.length; i++) {
       final clip = shortlist[i].clip;
       buffer.writeln('  $i: ${clip.slug.replaceAll("-", " ")} '
-          '(${clip.durationSeconds}s)');
+          '(${clip.isStill ? "photo" : "${clip.durationSeconds}s video"})');
     }
 
     buffer

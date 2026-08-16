@@ -52,8 +52,24 @@ Rules:
   reword them. Concatenating every scene's text in order must reproduce the
   narration exactly.
 - For each scene, describe what should be on screen and give search queries
-  that a stock footage library would actually match. Short, concrete, visual:
-  "welder sparks close up" works; "the feeling of progress" does not.
+  that a stock library would actually match. A query names a thing a camera
+  could be pointed at, in an ordinary setting, that someone would plausibly
+  have filmed or photographed: "welder sparks close up" works; "the feeling
+  of progress" does not.
+
+  Nothing in a stock library was made to explain your video, so do not ask
+  for explanations. There are no diagrams, cross-sections, cutaways,
+  animations, thermal or X-ray views, before-and-after comparisons, or
+  captioned illustrations. There is also almost nothing of danger as it
+  happens — a blowout mid-drive, a child behind a reversing car — because
+  nobody stages that for stock.
+
+  When the exact subject is too specific to exist, name the wider thing it
+  belongs to rather than inventing a shot: "mechanic inspecting tyre" instead
+  of "steel belts tyre diagram", "brake disc close up" instead of "infrared
+  brake temperature", "car reversing in car park" instead of "camera blind
+  spot comparison". A real shot of the surrounding subject illustrates the
+  line; an imagined shot of the exact one leaves the scene with nothing.
 - Write the narration in $language, for $audience. Use their spelling, idiom
   and units of measurement, and reach for comparisons they can picture from
   their own surroundings rather than generic ones.${callToAction ? '''

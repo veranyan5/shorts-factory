@@ -16,6 +16,7 @@ class StockClip {
     required this.durationSeconds,
     this.keywords = '',
     this.source = 'pexels',
+    this.isStill = false,
   });
 
   final int id;
@@ -42,11 +43,23 @@ class StockClip {
   /// to travel with the clip or two different videos collide on one number.
   final String source;
 
+  /// A photograph rather than a moving clip.
+  ///
+  /// Worth having: stock libraries hold far more photographs than video, and
+  /// for a subject the video shelves do not cover — a specific object, a
+  /// particular machine — a still of the right thing beats a moving clip of
+  /// the wrong one. The renderer pans across it so it does not read as a
+  /// frozen frame.
+  final bool isStill;
+
   /// Vertical clips need no cropping; horizontal ones lose most of the frame.
   bool get isPortrait => height > width;
 
   /// Identifies a clip across providers.
-  String get key => '$source:$id';
+  ///
+  /// The medium is part of it: a library numbers its photographs and its
+  /// videos separately, so the same id can mean two different things.
+  String get key => '$source:${isStill ? "photo" : "video"}:$id';
 
   /// The text that relevance is scored against.
   ///
@@ -124,6 +137,76 @@ class PexelsClient {
         width: (file['width'] as num?)?.toInt() ?? 0,
         height: (file['height'] as num?)?.toInt() ?? 0,
         durationSeconds: (video['duration'] as num?)?.toInt() ?? 0,
+      ));
+    }
+    return clips;
+  }
+
+  static const _photoEndpoint = 'https://api.pexels.com/v1/search';
+
+  /// Returns photographs for [query].
+  ///
+  /// Pexels describes a photograph with an `alt` sentence written by a person,
+  /// which is a far better thing to score relevance against than the slug a
+  /// video URL leaves behind.
+  Future<List<StockClip>> searchPhotos(String query, {int perPage = 10}) async {
+    final uri = Uri.parse(_photoEndpoint).replace(queryParameters: {
+      'query': query,
+      'orientation': 'portrait',
+      'per_page': '$perPage',
+    });
+
+    final http.Response response;
+    try {
+      response = await _http.get(uri, headers: {'Authorization': apiKey});
+    } on SocketException catch (e) {
+      throw TransientFailure('Pexels photo search failed: ${e.message}');
+    }
+
+    if (response.statusCode == 429) {
+      throw TransientFailure('Pexels rate limit reached (429).');
+    }
+    if (response.statusCode == 401) {
+      throw PermanentFailure(
+        'Pexels rejected the API key. Check PEXELS_API_KEY in .env.',
+      );
+    }
+    if (response.statusCode >= 500) {
+      throw TransientFailure('Pexels returned ${response.statusCode}.');
+    }
+    if (response.statusCode != 200) {
+      throw PermanentFailure(
+        'Pexels returned ${response.statusCode}: ${response.body}',
+      );
+    }
+
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) return const [];
+
+    final photos = decoded['photos'];
+    if (photos is! List) return const [];
+
+    final clips = <StockClip>[];
+    for (final photo in photos.whereType<Map<String, dynamic>>()) {
+      final src = photo['src'];
+      if (src is! Map) continue;
+
+      // large2x is about 1.9k on the long edge: enough to pan across a
+      // 1080x1920 frame without paying for the full-resolution original.
+      final url = (src['large2x'] ?? src['large'] ?? src['original'])
+          ?.toString();
+      if (url == null || url.isEmpty) continue;
+
+      clips.add(StockClip(
+        id: (photo['id'] as num?)?.toInt() ?? 0,
+        url: url,
+        pageUrl: photo['url']?.toString() ?? '',
+        width: (photo['width'] as num?)?.toInt() ?? 0,
+        height: (photo['height'] as num?)?.toInt() ?? 0,
+        // A still has no length of its own; it lasts as long as it is needed.
+        durationSeconds: 0,
+        keywords: photo['alt']?.toString() ?? '',
+        isStill: true,
       ));
     }
     return clips;

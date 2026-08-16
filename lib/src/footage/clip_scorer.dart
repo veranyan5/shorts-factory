@@ -26,6 +26,12 @@ class ClipScorer {
   /// the wrong thing must not outrank a horizontal one that means the right
   /// thing. Content match decides; framing and length only break ties.
   static const _longEnoughBonus = 0.10;
+
+  /// A photograph is worth less than a clip that shows the same thing moving,
+  /// but only a little: it is panned across, not held still, and a relevant
+  /// still beats an irrelevant video by a wide margin. Kept small on purpose
+  /// — the penalty is meant to break ties, not to rule stills out.
+  static const _stillPenalty = 0.15;
   static const _portraitBonus = 0.15;
 
   /// Returns 0.0 (unrelated) to ~1.25 (every word matched, portrait, long
@@ -50,7 +56,15 @@ class ClipScorer {
 
     var multiplier = 1.0;
     if (clip.isPortrait) multiplier += _portraitBonus;
-    if (clip.durationSeconds >= neededSeconds) multiplier += _longEnoughBonus;
+
+    if (clip.isStill) {
+      // A still has no length to be too short, so the duration bonus would be
+      // meaningless; this takes its place.
+      multiplier -= _stillPenalty;
+    } else if (clip.durationSeconds >= neededSeconds) {
+      multiplier += _longEnoughBonus;
+    }
+
     return relevance * multiplier;
   }
 

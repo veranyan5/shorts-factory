@@ -12,6 +12,7 @@ class RenderScene {
     required this.voice,
     required this.clipPath,
     this.clipStartSeconds = 0,
+    this.isStill = false,
   });
 
   final int index;
@@ -25,6 +26,11 @@ class RenderScene {
   /// from position zero, such a fade opens the scene on darkness and reads as
   /// a video that failed to render.
   final double clipStartSeconds;
+
+  /// The footage is a photograph. It is fed to ffmpeg as a single frame held
+  /// for the scene's length, and the camera move is what keeps it from
+  /// reading as a stalled video.
+  final bool isStill;
 }
 
 /// Assembles scenes into a finished vertical MP4 with FFmpeg.
@@ -166,7 +172,12 @@ class VideoRenderer {
 
     final args = <String>[
       '-y',
-      if (clip != null) ...[
+      if (clip != null && scene.isStill) ...[
+        // A photograph has no duration of its own: -loop holds the one frame
+        // and -t below decides how long the scene lasts.
+        '-loop', '1',
+        '-i', clip,
+      ] else if (clip != null) ...[
         '-stream_loop', '-1',
         // Before -i so ffmpeg seeks the input rather than decoding and
         // discarding, which also keeps the skipped part out of every loop.
@@ -179,7 +190,14 @@ class VideoRenderer {
       ],
       '-t', duration.toStringAsFixed(3),
       '-an',
-      '-vf', _sceneFilter(scene.index, duration, hasClip: clip != null),
+      '-vf', _sceneFilter(
+        scene.index,
+        duration,
+        hasClip: clip != null,
+        // Motion matters most on a still: without it the scene is a frozen
+        // photograph, which reads as the video having stopped.
+        isStill: scene.isStill,
+      ),
       '-c:v', 'libx264',
       '-preset', 'veryfast',
       '-crf', '23',
@@ -194,11 +212,18 @@ class VideoRenderer {
   /// The clip is first cropped to a frame larger than the output so the zoom
   /// has room to work; without that headroom, zooming would upscale the
   /// footage and soften it.
-  String _sceneFilter(int index, double duration, {required bool hasClip}) {
+  String _sceneFilter(
+    int index,
+    double duration, {
+    required bool hasClip,
+    bool isStill = false,
+  }) {
     final fit = 'scale=$width:$height:force_original_aspect_ratio=increase,'
         'crop=$width:$height,fps=$fps';
 
-    if (!motion || !hasClip) return '$fit,format=yuv420p';
+    // A still with no movement is indistinguishable from a stalled player,
+    // so the camera move is applied to photographs whatever the setting says.
+    if ((!motion && !isStill) || !hasClip) return '$fit,format=yuv420p';
 
     final zoomed = (1 + _zoomRange);
     final overscanW = (width * zoomed).round();

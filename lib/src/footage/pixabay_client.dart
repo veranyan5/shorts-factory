@@ -90,6 +90,73 @@ class PixabayClient {
     return clips;
   }
 
+  static const _imageEndpoint = 'https://pixabay.com/api/';
+
+  /// Returns photographs for [query].
+  ///
+  /// Unlike the video endpoint, this one filters by orientation, so the
+  /// candidates come back already shaped for a vertical frame.
+  Future<List<StockClip>> searchImages(String query, {int perPage = 10}) async {
+    final uri = Uri.parse(_imageEndpoint).replace(queryParameters: {
+      'key': apiKey,
+      'q': query,
+      'image_type': 'photo',
+      'orientation': 'vertical',
+      'per_page': '${perPage < 3 ? 3 : perPage}',
+      'safesearch': 'true',
+    });
+
+    final http.Response response;
+    try {
+      response = await _http.get(uri);
+    } on SocketException catch (e) {
+      throw TransientFailure('Pixabay image search failed: ${e.message}');
+    }
+
+    if (response.statusCode == 429) {
+      throw TransientFailure('Pixabay rate limit reached (429).');
+    }
+    if (response.statusCode >= 500) {
+      throw TransientFailure('Pixabay returned ${response.statusCode}.');
+    }
+    if (response.statusCode != 200) {
+      throw PermanentFailure(
+        'Pixabay returned ${response.statusCode}. Check PIXABAY_API_KEY '
+        'in .env. Body: ${response.body}',
+      );
+    }
+
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(response.body);
+    } on FormatException catch (e) {
+      throw TransientFailure('Pixabay returned unreadable JSON: ${e.message}');
+    }
+    if (decoded is! Map<String, dynamic>) return const [];
+
+    final hits = decoded['hits'];
+    if (hits is! List) return const [];
+
+    final clips = <StockClip>[];
+    for (final hit in hits.whereType<Map<String, dynamic>>()) {
+      final url = (hit['largeImageURL'] ?? hit['webformatURL'])?.toString();
+      if (url == null || url.isEmpty) continue;
+
+      clips.add(StockClip(
+        id: (hit['id'] as num?)?.toInt() ?? 0,
+        url: url,
+        pageUrl: hit['pageURL']?.toString() ?? '',
+        width: (hit['imageWidth'] as num?)?.toInt() ?? 0,
+        height: (hit['imageHeight'] as num?)?.toInt() ?? 0,
+        durationSeconds: 0,
+        keywords: hit['tags']?.toString() ?? '',
+        source: 'pixabay',
+        isStill: true,
+      ));
+    }
+    return clips;
+  }
+
   /// Picks the smallest rendition at least 1080px on its short side — big
   /// enough for a 1080x1920 frame, small enough not to waste bandwidth.
   ///
