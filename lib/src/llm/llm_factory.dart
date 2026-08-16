@@ -1,6 +1,7 @@
 import '../config/app_config.dart';
 import '../core/env.dart';
 import 'claude_provider.dart';
+import 'gemini_provider.dart';
 import 'llm_provider.dart';
 import 'mock_provider.dart';
 import 'ollama_provider.dart';
@@ -10,7 +11,8 @@ import 'ollama_provider.dart';
 LlmProvider createLlmProvider(AppConfig config, Env env) =>
     _provider(config.llm.provider, config, env,
         claudeModel: config.llm.claudeModel,
-        ollamaModel: config.llm.ollamaModel);
+        ollamaModel: config.llm.ollamaModel,
+        geminiModel: config.llm.geminiModel);
 
 /// The backend that picks stock clips.
 ///
@@ -22,6 +24,7 @@ LlmProvider createFootageProvider(AppConfig config, Env env) => _provider(
       env,
       claudeModel: config.footage.claudeModel,
       ollamaModel: config.footage.ollamaModel,
+      geminiModel: config.footage.geminiModel,
     );
 
 /// The backend that judges the facts, which is deliberately not the one that
@@ -30,7 +33,8 @@ LlmProvider? createFactCheckProvider(AppConfig config, Env env) {
   if (!config.factCheck.enabled) return null;
   return _provider(config.factCheck.provider, config, env,
       claudeModel: config.factCheck.claudeModel,
-      ollamaModel: config.factCheck.ollamaModel);
+      ollamaModel: config.factCheck.ollamaModel,
+      geminiModel: config.factCheck.geminiModel);
 }
 
 LlmProvider _provider(
@@ -39,12 +43,19 @@ LlmProvider _provider(
   Env env, {
   required String claudeModel,
   required String ollamaModel,
+  required String geminiModel,
 }) {
   switch (name) {
     case 'claude':
       return ClaudeProvider(
         model: claudeModel,
         effort: config.llm.effort,
+        timeout: config.network.timeout,
+        env: env,
+      );
+    case 'gemini':
+      return GeminiProvider(
+        model: geminiModel,
         timeout: config.network.timeout,
         env: env,
       );

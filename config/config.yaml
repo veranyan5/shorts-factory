@@ -118,12 +118,15 @@ fact_check:
 
 llm:
   # "claude"  -> Anthropic API   (PAID, needs ANTHROPIC_API_KEY)
+  # "gemini"  -> Google AI Studio (PAID but ~8x cheaper than the smallest
+  #              Claude, with a free daily allowance; needs GEMINI_API_KEY)
   # "ollama"  -> local model     (FREE, needs `brew install ollama`)
   # "mock"    -> fake data       (FREE, no network — for testing the pipeline)
   provider: "claude"
   claude_model: "claude-haiku-4-5"
   # Cheaper alternatives: "claude-sonnet-5" ($3/$15), "claude-haiku-4-5" ($1/$5 per Mtok).
   ollama_model: "gemma3:12b"
+  gemini_model: "gemini-3.1-flash-lite"
   ollama_host: "http://localhost:11434"
   max_tokens: 8000
   effort: "low" # low | medium | high | xhigh | max — controls thinking depth and cost

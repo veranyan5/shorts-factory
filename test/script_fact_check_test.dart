@@ -125,6 +125,7 @@ AppConfig _config() => AppConfig(
         provider: 'mock',
         claudeModel: 'claude-haiku-4-5',
         ollamaModel: 'gemma3:12b',
+        geminiModel: 'gemini-3.1-flash-lite',
       ),
       footage: FootageConfig(
         llmSelection: false,
@@ -134,6 +135,7 @@ AppConfig _config() => AppConfig(
         provider: 'mock',
         claudeModel: 'claude-haiku-4-5',
         ollamaModel: 'gemma3:12b',
+        geminiModel: 'gemini-3.1-flash-lite',
       ),
       render: RenderConfig(
         motion: true,
@@ -148,6 +150,7 @@ AppConfig _config() => AppConfig(
         provider: 'fake',
         claudeModel: 'claude-opus-5',
         ollamaModel: 'llama3.1:8b',
+        geminiModel: 'gemini-3.1-flash-lite',
         ollamaHost: 'http://localhost:11434',
         maxTokens: 4000,
         effort: 'low',

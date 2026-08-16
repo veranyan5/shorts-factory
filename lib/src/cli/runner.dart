@@ -1643,7 +1643,7 @@ class Runner {
       ..addOption('count', help: 'Override the number of ideas to generate.')
       ..addOption(
         'provider',
-        allowed: ['claude', 'ollama', 'mock'],
+        allowed: ['claude', 'gemini', 'ollama', 'mock'],
         help: 'Override llm.provider from config.yaml.',
       );
   }

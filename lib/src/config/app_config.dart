@@ -129,6 +129,8 @@ class AppConfig {
         claudeModel:
             _string(footageNode['claude_model'], 'claude-haiku-4-5'),
         ollamaModel: _string(footageNode['ollama_model'], 'gemma3:12b'),
+        geminiModel:
+            _string(footageNode['gemini_model'], 'gemini-3.1-flash-lite'),
       ),
       schedule: ScheduleConfig(
         enabled: _bool(scheduleNode['enabled'], false),
@@ -139,6 +141,8 @@ class AppConfig {
         provider: _string(factNode['provider'], 'claude'),
         claudeModel: _string(factNode['claude_model'], 'claude-haiku-4-5'),
         ollamaModel: _string(factNode['ollama_model'], 'gemma3:12b'),
+        geminiModel:
+            _string(factNode['gemini_model'], 'gemini-3.1-flash-lite'),
       ),
       render: RenderConfig(
         motion: _bool(renderNode['motion'], true),
@@ -153,6 +157,8 @@ class AppConfig {
         provider: _string(llmNode['provider'], 'claude'),
         claudeModel: _string(llmNode['claude_model'], 'claude-opus-5'),
         ollamaModel: _string(llmNode['ollama_model'], 'llama3.1:8b'),
+        geminiModel:
+            _string(llmNode['gemini_model'], 'gemini-3.1-flash-lite'),
         ollamaHost: _string(llmNode['ollama_host'], 'http://localhost:11434'),
         maxTokens: _int(llmNode['max_tokens'], 16000),
         effort: _string(llmNode['effort'], 'low'),
@@ -398,6 +404,7 @@ class FootageConfig {
     required this.provider,
     required this.claudeModel,
     required this.ollamaModel,
+    required this.geminiModel,
   });
 
   /// Let the model re-rank the shortlist. Off falls back to word overlap,
@@ -427,6 +434,7 @@ class FootageConfig {
 
   final String claudeModel;
   final String ollamaModel;
+  final String geminiModel;
 }
 
 /// Checking the facts in a finished narration.
@@ -454,6 +462,7 @@ class FactCheckConfig {
     required this.provider,
     required this.claudeModel,
     required this.ollamaModel,
+    required this.geminiModel,
   });
 
   final bool enabled;
@@ -466,6 +475,7 @@ class FactCheckConfig {
   final String claudeModel;
 
   final String ollamaModel;
+  final String geminiModel;
 }
 
 class VoiceConfig {
@@ -512,6 +522,7 @@ class LlmConfig {
     required this.provider,
     required this.claudeModel,
     required this.ollamaModel,
+    required this.geminiModel,
     required this.ollamaHost,
     required this.maxTokens,
     required this.effort,
@@ -520,6 +531,10 @@ class LlmConfig {
   final String provider;
   final String claudeModel;
   final String ollamaModel;
+
+  /// Used when provider is "gemini". The cheapest hosted option here.
+  final String geminiModel;
+
   final String ollamaHost;
   final int maxTokens;
   final String effort;
@@ -528,6 +543,7 @@ class LlmConfig {
         provider: provider ?? this.provider,
         claudeModel: claudeModel,
         ollamaModel: ollamaModel,
+        geminiModel: geminiModel,
         ollamaHost: ollamaHost,
         maxTokens: maxTokens,
         effort: effort,

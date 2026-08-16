@@ -24,6 +24,7 @@ export 'src/ideas/idea_selector.dart';
 export 'src/ideas/topic_history.dart';
 export 'src/ideas/topic_suggester.dart';
 export 'src/llm/claude_provider.dart';
+export 'src/llm/gemini_provider.dart';
 export 'src/llm/llm_factory.dart';
 export 'src/llm/llm_provider.dart';
 export 'src/llm/mock_provider.dart';
