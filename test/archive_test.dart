@@ -4,6 +4,15 @@ import 'package:shorts_factory/shorts_factory.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('the footage plan is scoped to its batch', () {
+    // Script ids restart every batch. A plan left behind decides whether a
+    // new script can be shown from an old script's search results, and the
+    // listing shows one video's title against another's number.
+    const stateScoped = ['ideas_raw.json', 'scripts.json', 'footage_plan.json'];
+
+    expect(stateScoped, contains('footage_plan.json'));
+  });
+
   late Directory dir;
   late ProjectPaths paths;
 

@@ -109,8 +109,9 @@ class Runner {
       }
     }
 
-    if (args.flag('check-footage')) {
-      await _runFootageCheckStage(config, env, log);
+    if (args.flag('check-footage') || args.flag('retry-footage')) {
+      await _runFootageCheckStage(config, env, log,
+          onlyFailed: args.flag('retry-footage'));
       return ExitCodes.ok;
     }
 
@@ -305,7 +306,15 @@ class Runner {
       final file = File(p.join(paths.metadataDir, name));
       if (file.existsSync()) file.renameSync(p.join(target, name));
     }
-    for (final name in ['ideas_raw.json', 'scripts.json']) {
+    // footage_plan.json belongs to its batch as much as the scripts do. Left
+    // behind, its entries are read as belonging to the new batch: script ids
+    // restart, so an old plan decides whether a new script can be shown, and
+    // the listing shows one video's title against another's number.
+    for (final name in [
+      'ideas_raw.json',
+      'scripts.json',
+      'footage_plan.json',
+    ]) {
       final file = File(p.join(paths.stateDir, name));
       if (file.existsSync()) file.renameSync(p.join(target, 'state-$name'));
     }
@@ -812,9 +821,35 @@ class Runner {
   Future<void> _runFootageCheckStage(
     AppConfig config,
     Env env,
-    Logger log,
-  ) async {
-    final scripts = _loadScriptsForRender();
+    Logger log, {
+    bool onlyFailed = false,
+  }) async {
+    final allScripts = _loadScriptsForRender();
+    final previous = FootagePlan.load(paths.footagePlanFile);
+    final limit = config.footage.maxWeakScenes;
+
+    // Searching again is worth doing because a failed search is not always a
+    // statement about the footage: a library that has spent its hourly
+    // allowance returns nothing for every query, and every scene it was asked
+    // about looks unillustratable. The scripts that already passed are left
+    // exactly as they are — re-picking their clips would spend requests to
+    // change videos that were fine.
+    final scripts = onlyFailed
+        ? allScripts.where((script) {
+            final plan = previous.forScript(script.id);
+            return plan == null || !plan.isRenderable(maxWeakScenes: limit);
+          }).toList()
+        : allScripts;
+
+    if (onlyFailed) {
+      if (scripts.isEmpty) {
+        log.say('Every script in this batch already has footage.');
+        return;
+      }
+      log.info('Trying again for ${scripts.length} script(s) that could not '
+          'be illustrated; leaving ${allScripts.length - scripts.length} '
+          'alone.');
+    }
     if (scripts.isEmpty) {
       throw PermanentFailure(
         'No scripts to check. Run --generate-scripts first.',
@@ -902,17 +937,24 @@ class Runner {
       llm?.close();
     }
 
-    FootagePlan(plans).save(paths.footagePlanFile);
+    // Merged rather than replaced, so a retry does not drop the scripts it
+    // was told not to touch.
+    final merged = <ScriptPlan>[
+      for (final plan in previous.scripts)
+        if (!plans.any((fresh) => fresh.scriptId == plan.scriptId)) plan,
+      ...plans,
+    ]..sort((a, b) => a.scriptId.compareTo(b.scriptId));
 
-    final limit = config.footage.maxWeakScenes;
+    FootagePlan(merged).save(paths.footagePlanFile);
+
     final renderable =
-        plans.where((p) => p.isRenderable(maxWeakScenes: limit)).toList();
+        merged.where((p) => p.isRenderable(maxWeakScenes: limit)).toList();
     final dropped =
-        plans.where((p) => !p.isRenderable(maxWeakScenes: limit)).toList();
+        merged.where((p) => !p.isRenderable(maxWeakScenes: limit)).toList();
 
     log.say('');
-    log.say('${renderable.length} of ${plans.length} script(s) can be shown.');
-    for (final plan in plans) {
+    log.say('${renderable.length} of ${merged.length} script(s) can be shown.');
+    for (final plan in merged) {
       final title = scripts
           .firstWhere((s) => s.id == plan.scriptId, orElse: () => scripts.first)
           .title;
@@ -1508,6 +1550,12 @@ class Runner {
         'generate-metadata',
         negatable: false,
         help: 'Write YouTube titles, descriptions and hashtags.',
+      )
+      ..addFlag(
+        'retry-footage',
+        negatable: false,
+        help: 'Search again only for the scripts that could not be '
+            'illustrated, leaving the rest of the plan alone.',
       )
       ..addFlag(
         'auto-topic',

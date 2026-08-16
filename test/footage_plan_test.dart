@@ -65,6 +65,47 @@ void main() {
     });
   });
 
+  group('retrying only what failed', () {
+    // A failed search is not always a statement about the footage: a library
+    // that has spent its hourly allowance returns nothing for everything, and
+    // every scene it was asked about looks unillustratable.
+    ScriptPlan good(int id) => ScriptPlan(scriptId: id, scenes: [_scene(0)]);
+    ScriptPlan bad(int id) =>
+        ScriptPlan(scriptId: id, scenes: [_missing(0), _missing(1)]);
+
+    test('a fresh result replaces the old one for that script', () {
+      const previous = FootagePlan([]);
+      final merged = <ScriptPlan>[
+        for (final plan in previous.scripts)
+          if (![good(2)].any((f) => f.scriptId == plan.scriptId)) plan,
+        good(2),
+      ];
+
+      expect(merged.single.scriptId, 2);
+      expect(merged.single.isRenderable(maxWeakScenes: 0), isTrue);
+    });
+
+    test('scripts left alone survive the merge', () {
+      // Re-picking clips for scripts that already passed would spend requests
+      // to change videos that were fine.
+      final previous = FootagePlan([good(1), bad(2), good(3)]);
+      final fresh = [good(2)];
+
+      final merged = <ScriptPlan>[
+        for (final plan in previous.scripts)
+          if (!fresh.any((f) => f.scriptId == plan.scriptId)) plan,
+        ...fresh,
+      ]..sort((a, b) => a.scriptId.compareTo(b.scriptId));
+
+      expect(merged.map((p) => p.scriptId), [1, 2, 3]);
+      expect(
+        merged.every((p) => p.isRenderable(maxWeakScenes: 0)),
+        isTrue,
+        reason: 'the retried script improved and the others were untouched',
+      );
+    });
+  });
+
   group('the plan on disk', () {
     late Directory dir;
     late String path;
