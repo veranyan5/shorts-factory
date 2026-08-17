@@ -38,6 +38,7 @@ class FootageScout {
     this.selector,
     this.includeStills = true,
     this.stillsThreshold = 4,
+    this.landscape = false,
   });
 
   final PexelsClient pexels;
@@ -52,6 +53,10 @@ class FootageScout {
 
   /// Whether photographs may join the video in the candidate pool.
   final bool includeStills;
+
+  /// Which way round the finished video is, so a clip already in that shape
+  /// is preferred over one that has to be cropped to fit.
+  final bool landscape;
 
   /// How many clearly matching video candidates make a photo search
   /// unnecessary.
@@ -141,7 +146,12 @@ class FootageScout {
           candidates.add(ScoredClip(
             clip: clip,
             query: query,
-            score: ClipScorer.score(clip, query, neededSeconds: neededSeconds),
+            score: ClipScorer.score(
+              clip,
+              query,
+              neededSeconds: neededSeconds,
+              landscape: landscape,
+            ),
           ));
         }
       } on Object catch (e) {

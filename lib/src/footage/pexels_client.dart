@@ -76,10 +76,22 @@ class StockClip {
 
 /// Pexels video search. Free tier: 200 requests/hour, attribution required.
 class PexelsClient {
-  PexelsClient({required this.apiKey, http.Client? httpClient})
-      : _http = httpClient ?? http.Client();
+  PexelsClient({
+    required this.apiKey,
+    http.Client? httpClient,
+    this.landscape = false,
+  }) : _http = httpClient ?? http.Client();
 
   final String apiKey;
+
+  /// Which way round the finished video is.
+  ///
+  /// A portrait clip in a horizontal frame is either cropped to a strip of
+  /// itself or set in black bars, so the shape is asked for at the library
+  /// rather than fixed at the render.
+  final bool landscape;
+
+  String get _orientation => landscape ? 'landscape' : 'portrait';
   final http.Client _http;
 
   static const _endpoint = 'https://api.pexels.com/videos/search';
@@ -91,7 +103,7 @@ class PexelsClient {
   Future<List<StockClip>> search(String query, {int perPage = 10}) async {
     final uri = Uri.parse(_endpoint).replace(queryParameters: {
       'query': query,
-      'orientation': 'portrait',
+      'orientation': _orientation,
       'per_page': '$perPage',
     });
 
@@ -152,7 +164,7 @@ class PexelsClient {
   Future<List<StockClip>> searchPhotos(String query, {int perPage = 10}) async {
     final uri = Uri.parse(_photoEndpoint).replace(queryParameters: {
       'query': query,
-      'orientation': 'portrait',
+      'orientation': _orientation,
       'per_page': '$perPage',
     });
 

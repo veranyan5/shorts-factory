@@ -327,6 +327,23 @@ class VideoConfig {
   final int durationSeconds;
   final String resolution;
   final int fps;
+
+  /// The frame, read off [resolution]. Falls back to a vertical 1080x1920 for
+  /// anything unreadable, since that is the shape this pipeline was built for
+  /// and a malformed setting should not decide the orientation silently.
+  (int, int) get frame {
+    final match = RegExp(r'^\s*(\d+)\s*[xX×]\s*(\d+)\s*$').firstMatch(resolution);
+    if (match == null) return (1080, 1920);
+    return (int.parse(match.group(1)!), int.parse(match.group(2)!));
+  }
+
+  int get width => frame.$1;
+  int get height => frame.$2;
+
+  /// Which way round the video is. It decides more than the render: the stock
+  /// libraries are asked for one orientation or the other, and a clip in the
+  /// wrong shape is either cropped to a strip of itself or pillarboxed.
+  bool get isLandscape => width > height;
 }
 
 class ScriptsConfig {
@@ -394,9 +411,21 @@ class RenderConfig {
   /// 1080x1920 output. Raise it to clear the player's own overlays.
   final int subtitleMarginV;
 
-  /// `word` shows one word at a time; `lines` shows a two-line card.
+  /// `word` shows one word at a time; `lines` shows a two-line card; `none`
+  /// leaves the picture alone and writes the subtitles to a file beside the
+  /// video.
   final String subtitleStyle;
   final int subtitleFontSize;
+
+  RenderConfig copyWith({String? subtitleStyle}) => RenderConfig(
+        motion: motion,
+        transitionSeconds: transitionSeconds,
+        subtitleMarginV: subtitleMarginV,
+        subtitleStyle: subtitleStyle ?? this.subtitleStyle,
+        subtitleFontSize: subtitleFontSize,
+        musicEnabled: musicEnabled,
+        musicVolume: musicVolume,
+      );
 
   final bool musicEnabled;
   final double musicVolume;

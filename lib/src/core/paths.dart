@@ -95,6 +95,22 @@ class ProjectPaths {
     return p.join(finalDir, name.isEmpty ? 'short_$scriptId.mp4' : '$name.mp4');
   }
 
+  /// Long horizontal videos, kept apart from the shorts.
+  ///
+  /// They are made one at a time and never belong to a batch, so putting them
+  /// in output/final would make them targets of the archive step that files a
+  /// finished batch away.
+  String get longDir => p.join(outputDir, 'long');
+
+  /// The finished long video, and the files that ship with it.
+  String longVideoFile(String title) {
+    final name = safeFileName(title);
+    return p.join(longDir, '${name.isEmpty ? "long_video" : name}.mp4');
+  }
+
+  /// Scratch space for a long video's segments and voice.
+  String get longWorkDir => p.join(draftsDir, 'long');
+
   /// Turns a title into a file name that survives macOS, Windows and being
   /// dragged into a browser.
   static String safeFileName(String title, {int maxLength = 110}) {

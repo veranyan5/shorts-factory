@@ -15,6 +15,21 @@ import '../voice/tts_provider.dart';
 import 'ffmpeg.dart';
 import 'video_renderer.dart';
 
+/// A finished video, and what it took.
+class BuiltVideo {
+  const BuiltVideo({required this.path, required this.sceneSeconds});
+
+  final String path;
+
+  /// How long each scene runs, measured from the synthesized voice rather
+  /// than estimated from word counts. A long video's chapter marks are built
+  /// from these, and an estimate would put them in the wrong place by the
+  /// third chapter.
+  final List<double> sceneSeconds;
+
+  double get seconds => sceneSeconds.fold(0, (sum, s) => sum + s);
+}
+
 /// Turns one validated script into a finished short.
 ///
 /// Order matters: the voice is synthesized first, because its real duration
@@ -44,12 +59,18 @@ class ShortBuilder {
 
   /// [publishTitle] names the output file, since that is the title YouTube
   /// pre-fills from it.
-  Future<String> build(
+  Future<BuiltVideo> build(
     Script script, {
     String? publishTitle,
     ScriptPlan? plan,
+    String? outputPath,
+    String? workDirOverride,
+    int? width,
+    int? height,
   }) async {
-    final workDir = paths.workDirForScript(script.id);
+    // A long video is script #1 of nothing, so it would otherwise scribble
+    // over the drafts of a batch's first short.
+    final workDir = workDirOverride ?? paths.workDirForScript(script.id);
     final scenes = <RenderScene>[];
 
     // A clip reused across two scenes reads as a mistake, so each one is
@@ -128,12 +149,14 @@ class ShortBuilder {
     log.info('Narration runs ${spoken.toStringAsFixed(1)}s '
         '(estimate was ${script.estimatedSeconds.toStringAsFixed(1)}s)');
 
-    final output =
+    final output = outputPath ??
         paths.videoFileForScript(script.id, title: publishTitle);
-    return VideoRenderer(
+    final path = await VideoRenderer(
       workDir: workDir,
       log: log,
       ffmpeg: ffmpeg,
+      width: width ?? 1080,
+      height: height ?? 1920,
       motion: render.motion,
       transitionSeconds: render.transitionSeconds,
       subtitleMarginV: render.subtitleMarginV,
@@ -142,6 +165,11 @@ class ShortBuilder {
       musicPath: render.musicEnabled ? _pickMusic(script.id) : null,
       musicVolume: render.musicVolume,
     ).render(scenes: scenes, outputPath: output);
+
+    return BuiltVideo(
+      path: path,
+      sceneSeconds: scenes.map((s) => s.voice.seconds).toList(),
+    );
   }
 
   /// Picks a bed from assets/music, keyed to the script id so a rerun of the

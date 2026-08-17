@@ -16,10 +16,16 @@ import 'pexels_client.dart';
 /// URL to guess from — so its candidates score on what the footage shows
 /// rather than on whatever words survived in a slug.
 class PixabayClient {
-  PixabayClient({required this.apiKey, http.Client? httpClient})
-      : _http = httpClient ?? http.Client();
+  PixabayClient({
+    required this.apiKey,
+    http.Client? httpClient,
+    this.landscape = false,
+  }) : _http = httpClient ?? http.Client();
 
   final String apiKey;
+
+  /// Which way round the finished video is. See [PexelsClient.landscape].
+  final bool landscape;
   final http.Client _http;
 
   static const _endpoint = 'https://pixabay.com/api/videos/';
@@ -101,7 +107,7 @@ class PixabayClient {
       'key': apiKey,
       'q': query,
       'image_type': 'photo',
-      'orientation': 'vertical',
+      'orientation': landscape ? 'horizontal' : 'vertical',
       'per_page': '${perPage < 3 ? 3 : perPage}',
       'safesearch': 'true',
     });

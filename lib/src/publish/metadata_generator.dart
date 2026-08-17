@@ -23,11 +23,20 @@ class MetadataGenerator {
     required this.config,
     required this.llm,
     required this.log,
+    this.longForm = false,
   });
 
   final AppConfig config;
   final LlmProvider llm;
   final Logger log;
+
+  /// Whether this is a long horizontal video rather than a short.
+  ///
+  /// The two are published under different conventions: a Short is found by
+  /// scrolling into it and its title works next to the first frame, while a
+  /// long video is chosen from a row of thumbnails against everything else
+  /// YouTube could have shown instead, and its description is read.
+  final bool longForm;
 
   Future<MetadataResult> generate(List<Script> scripts) async {
     final results = <YoutubeMetadata>[];
@@ -38,6 +47,7 @@ class MetadataGenerator {
       log.info('Metadata ${i + 1}/${scripts.length} — "${script.title}"');
 
       var prompt = _promptFor(script);
+
       YoutubeMetadata? accepted;
       List<String> problems = const [];
 
@@ -49,7 +59,9 @@ class MetadataGenerator {
         try {
           result = await withRetry(
             () => llm.generateJson(LlmRequest(
-              system: _system(config.audience),
+              system: longForm
+                  ? _longSystem(config.audience)
+                  : _system(config.audience),
               prompt: prompt,
               jsonSchema: schema(),
               maxTokens: 1500,
@@ -132,6 +144,41 @@ Rules for the description:
 Rules for hashtags:
 - Three to six, no '#' prefix, no spaces inside a tag.
 - Mix one broad tag with specific ones. Include a "shorts" tag.
+
+Write for $audience, in their spelling and idiom.''';
+
+  static String _longSystem(String audience) => '''
+You write the title, description and tags a long horizontal YouTube video is
+published with. It is a narrated documentary-style video about one ordinary
+object, six or so minutes long.
+
+The title competes in a row of thumbnails, not in a scroll. It has to say
+what the video is about and why that is worth six minutes, in that order.
+
+Rules for the title:
+- Under 70 characters, so it is not truncated beside the thumbnail.
+- Name the object. Someone searching for it must be able to recognise it.
+- Then say the turn — what about it is not what you would assume. "The
+  anchor does not hold by weight" beats "The surprising truth about anchors".
+- No ALL CAPS, no "You won't believe", no bait the video does not pay off.
+- At most two emoji, and only where they carry something the words do not.
+  Most long-form titles are better without any, and leaving them out is
+  always a fair answer.
+
+Rules for the description:
+- The first sentence is the only part shown before "more". It carries the
+  reason to watch.
+- Then a paragraph of three to five sentences on what the video covers,
+  written in plain sentences, not keywords.
+- Do not write a chapter list. Chapters are added afterwards from the real
+  timings, and one written here would sit at the wrong times.
+- Do not include hashtags in the description text; they are returned
+  separately.
+
+Rules for hashtags:
+- Three to six, no '#' prefix, no spaces inside a tag.
+- One broad tag naming the field, the rest specific to the object. Do not
+  include a "shorts" tag — this is not a Short.
 
 Write for $audience, in their spelling and idiom.''';
 

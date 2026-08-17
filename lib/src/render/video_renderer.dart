@@ -86,8 +86,13 @@ class VideoRenderer {
 
   /// `word` puts one word on screen at a time, which is what holds attention
   /// in a feed. `lines` shows a two-line card with the spoken words filling
-  /// in as they are said.
+  /// in as they are said. `none` leaves the picture alone and writes the
+  /// subtitles beside the video instead, which is what a long horizontal
+  /// video wants: it is watched with sound, and YouTube can be given the file
+  /// so the words are searchable and switchable.
   final String subtitleStyle;
+
+  bool get _burnsNothing => subtitleStyle == 'none';
 
   /// Pixels, in the real 1080x1920 frame — see [_buildAss]. A single word
   /// carries a much larger size than a two-line card can.
@@ -138,12 +143,12 @@ class VideoRenderer {
     await _concat(scenes.map((s) => s.voice.path).toList(), audioTrack);
 
     // ASS when it will be burned in (exact control), SRT when it ships as a
-    // separate track (universally supported by players).
-    final subtitles = ffmpeg.canBurnSubtitles
-        ? '$workDir/subtitles.ass'
-        : '$workDir/subtitles.srt';
+    // separate file (universally supported, and what YouTube accepts).
+    final burnable = ffmpeg.canBurnSubtitles && !_burnsNothing;
+    final subtitles =
+        burnable ? '$workDir/subtitles.ass' : '$workDir/subtitles.srt';
     File(subtitles).writeAsStringSync(
-      ffmpeg.canBurnSubtitles ? _buildAss(scenes) : _buildSrt(scenes),
+      burnable ? _buildAss(scenes) : _buildSrt(scenes),
     );
 
     await _mux(
@@ -152,6 +157,14 @@ class VideoRenderer {
       subtitles: subtitles,
       outputPath: outputPath,
     );
+
+    // Written beside the finished video rather than left in the work
+    // directory, which is where the caller would have to go looking for it.
+    if (_burnsNothing) {
+      final beside = outputPath.replaceAll(RegExp(r'\.mp4$'), '.srt');
+      File(subtitles).copySync(beside);
+      log.info('Subtitles written to $beside — upload it with the video.');
+    }
 
     return outputPath;
   }
@@ -339,6 +352,29 @@ class VideoRenderer {
     File(outputPath).parent.createSync(recursive: true);
 
     final music = musicPath;
+
+    if (_burnsNothing) {
+      // Nothing over the picture and no subtitle track: the words ship as a
+      // file of their own. Muxing them in as well would put a second copy in
+      // front of anyone whose player turns subtitles on by default.
+      await ffmpeg.run([
+        '-y',
+        '-i', video,
+        '-i', audio,
+        if (music != null) ...['-i', music],
+        if (music != null) ...[
+          '-filter_complex', _audioGraph(),
+          '-map', '0:v',
+          '-map', '[a]',
+        ],
+        '-c:v', 'copy',
+        '-c:a', 'aac',
+        '-b:a', '160k',
+        '-shortest',
+        outputPath,
+      ], 'final mux (no subtitles in the picture)');
+      return;
+    }
 
     if (ffmpeg.canBurnSubtitles) {
       // Styling lives in the ASS file itself, so no force_style is needed.

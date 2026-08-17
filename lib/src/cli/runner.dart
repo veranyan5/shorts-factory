@@ -16,6 +16,7 @@ import '../ideas/idea_generator.dart';
 import '../facts/fact_checker.dart';
 import '../ideas/idea_selector.dart';
 import '../ideas/subject_fields.dart';
+import '../long/long_writer.dart';
 import '../ideas/topic_history.dart';
 import '../ideas/topic_suggester.dart';
 import '../llm/llm_factory.dart';
@@ -110,6 +111,18 @@ class Runner {
         return ExitCodes.configError;
       } finally {
         auth.close();
+      }
+    }
+
+    if (args.flag('long-video')) {
+      try {
+        return await _runLongVideoStage(config, env, args, log);
+      } on MissingEnvKeyException catch (e) {
+        log.error(e.toString());
+        return ExitCodes.configError;
+      } on PermanentFailure catch (e) {
+        log.error(e.message);
+        return ExitCodes.runtimeError;
       }
     }
 
@@ -844,6 +857,270 @@ class Runner {
     log.say('Saved: ${paths.publishedFile}');
   }
 
+  /// Writes and renders one long horizontal video about a single thing.
+  ///
+  /// Deliberately its own path rather than a mode of the batch pipeline.
+  /// Nothing it does is a batch: there is one video, it is not selected
+  /// against nine others, it is not archived when the next one starts, and
+  /// its subject is given rather than chosen. Threading a length and an
+  /// orientation through the batch stages would have made every one of them
+  /// answer a question it never has to ask.
+  Future<int> _runLongVideoStage(
+    AppConfig config,
+    Env env,
+    ArgResults args,
+    Logger log,
+  ) async {
+    final subject = args.option('topic')?.trim() ?? '';
+    if (subject.isEmpty) {
+      log.error('Say what the video is about: '
+          '--long-video --topic "the anchor".');
+      return ExitCodes.usageError;
+    }
+
+    final minutes = double.tryParse(args.option('minutes') ?? '6') ?? 6;
+    if (minutes < 1 || minutes > 30) {
+      log.error('--minutes must be between 1 and 30.');
+      return ExitCodes.usageError;
+    }
+    final seconds = (minutes * 60).round();
+
+    // Horizontal by definition, whichever way round the shorts are shot: the
+    // configured frame is reused so quality settings still track, turned on
+    // its side.
+    final long = config.video.width > config.video.height
+        ? (config.video.width, config.video.height)
+        : (config.video.height, config.video.width);
+
+    final writingLlm = createLlmProvider(config, env);
+    await writingLlm.ensureReady();
+
+    log.say('');
+    log.say('  Shorts Factory — long video');
+    log.say('  subject : $subject');
+    log.say('  length  : ${minutes.toStringAsFixed(0)} minutes');
+    log.say('  frame   : ${long.$1}x${long.$2}');
+    log.say('  model   : ${writingLlm.displayName}'
+        '  [${writingLlm.isPaid ? "PAID" : "FREE"}]');
+
+    final LongScript? written;
+    try {
+      written = await LongWriter(config: config, llm: writingLlm, log: log)
+          .write(subject: subject, totalSeconds: seconds);
+    } finally {
+      writingLlm.close();
+    }
+
+    if (written == null) return ExitCodes.runtimeError;
+
+    var script = written.script;
+
+    final checker = createFactCheckProvider(config, env);
+    if (checker != null) {
+      await checker.ensureReady();
+      try {
+        final report = await FactChecker(
+          llm: checker,
+          log: log,
+          maxTokens: config.llm.maxTokens,
+        ).check(script);
+        if (report.problems.isNotEmpty) {
+          log.say('');
+          log.warn('The fact check flagged ${report.problems.length} claim(s) '
+              '— listen for these before publishing:');
+          for (final problem in report.problems) {
+            log.say('  - $problem');
+          }
+          script = script.copyWith(concerns: report.problems);
+        }
+      } finally {
+        checker.close();
+      }
+    }
+
+    Directory(paths.longDir).createSync(recursive: true);
+    writeJsonFile(
+      p.join(paths.longDir, 'script.json'),
+      {
+        'subject': written.outline.subject,
+        'promise': written.outline.promise,
+        'minutes': minutes,
+        'sections': [
+          for (final section in written.outline.sections)
+            {'title': section.title, 'covers': section.covers},
+        ],
+        'script': script.toJson(),
+      },
+    );
+
+    final ffmpeg = await Ffmpeg.resolve();
+    final tts = createTtsProvider(
+      config: config,
+      env: env,
+      ffmpeg: ffmpeg,
+      paths: paths,
+    );
+    await tts.ensureReady();
+
+    log.say('  voice   : ${tts.displayName}'
+        '  [${tts.isPaid ? "PAID" : "FREE"}]');
+    log.say('  ffmpeg  : ${ffmpeg.describe}');
+    log.say('');
+
+    final pexels = PexelsClient(
+      apiKey: env.require(
+        'PEXELS_API_KEY',
+        hint: 'get a free key at https://www.pexels.com/api/',
+      ),
+      landscape: true,
+    );
+    final pixabayKey = env['PIXABAY_API_KEY'] ?? '';
+    final pixabay = pixabayKey.isEmpty
+        ? null
+        : PixabayClient(apiKey: pixabayKey, landscape: true);
+
+    LlmProvider? footageLlm;
+    LlmClipSelector? selector;
+    if (config.footage.llmSelection) {
+      footageLlm = createFootageProvider(config, env);
+      await footageLlm.ensureReady();
+      selector = LlmClipSelector(
+        llm: footageLlm,
+        log: log,
+        maxTokens: 1000,
+        shortlistSize: config.footage.shortlistSize,
+      );
+    }
+
+    final BuiltVideo built;
+    try {
+      built = await ShortBuilder(
+        paths: paths,
+        pexels: pexels,
+        tts: tts,
+        ffmpeg: ffmpeg,
+        log: log,
+        // Nothing is burned into the picture: a long video is watched with
+        // sound, and the words ship beside it as a subtitle file instead.
+        render: config.render.copyWith(subtitleStyle: 'none'),
+        scout: FootageScout(
+          pexels: pexels,
+          log: log,
+          pixabay: pixabay,
+          selector: selector,
+          landscape: true,
+        ),
+      ).build(
+        script,
+        outputPath: paths.longVideoFile(written.outline.subject),
+        workDirOverride: paths.longWorkDir,
+        width: long.$1,
+        height: long.$2,
+      );
+    } finally {
+      footageLlm?.close();
+    }
+
+    await _writeLongMetadata(
+      config: config,
+      env: env,
+      log: log,
+      script: script,
+      written: written,
+      built: built,
+    );
+
+    log.say('');
+    log.say('Done in ${(built.seconds / 60).toStringAsFixed(1)} minutes of '
+        'video:');
+    log.say('  ${built.path}');
+    return ExitCodes.ok;
+  }
+
+  /// Writes the title, description and chapter marks the long video is
+  /// published with.
+  ///
+  /// Chapters are built from the measured scene lengths, never the estimate:
+  /// the voice runs at its own pace, and a chapter list drifting by seconds
+  /// per part is worse than none at all.
+  Future<void> _writeLongMetadata({
+    required AppConfig config,
+    required Env env,
+    required Logger log,
+    required Script script,
+    required LongScript written,
+    required BuiltVideo built,
+  }) async {
+    final chapters = written.chaptersFrom(built.sceneSeconds);
+    final llm = createLlmProvider(config, env);
+
+    YoutubeMetadata? meta;
+    try {
+      await llm.ensureReady();
+      final result = await MetadataGenerator(
+        config: config,
+        llm: llm,
+        log: log,
+        longForm: true,
+      ).generate([script]);
+      meta = result.metadata.firstOrNull;
+    } on PermanentFailure catch (e) {
+      // The video exists; only its packaging failed. Losing it over a title
+      // would be absurd, so the outline's own words stand in.
+      log.warn('Could not write the title and description: ${e.message}');
+    } finally {
+      llm.close();
+    }
+
+    final title = meta?.title ?? written.outline.subject;
+    final description = StringBuffer(meta?.description ?? written.outline.promise)
+      ..writeln()
+      ..writeln()
+      ..writeln('Chapters');
+    for (final chapter in chapters) {
+      description.writeln('${chapter.timestamp} ${chapter.title}');
+    }
+    if (meta != null && meta.hashtags.isNotEmpty) {
+      description
+        ..writeln()
+        ..writeln(meta.hashtags.map((t) => '#$t').join(' '));
+    }
+
+    final sheet = StringBuffer()
+      ..writeln('# $title')
+      ..writeln()
+      ..writeln('## Description')
+      ..writeln()
+      ..writeln(description.toString().trimRight())
+      ..writeln()
+      ..writeln('## Tags')
+      ..writeln()
+      ..writeln((meta?.hashtags ?? const <String>[]).join(', '))
+      ..writeln()
+      ..writeln('## Files')
+      ..writeln()
+      ..writeln('- ${built.path}')
+      ..writeln('- ${built.path.replaceAll(RegExp(r"\.mp4$"), ".srt")}');
+
+    if (script.concerns.isNotEmpty) {
+      sheet
+        ..writeln()
+        ..writeln('## Listen for')
+        ..writeln();
+      for (final concern in script.concerns) {
+        sheet.writeln('- $concern');
+      }
+    }
+
+    final sheetPath = p.join(paths.longDir, 'upload.md');
+    File(sheetPath).writeAsStringSync(sheet.toString());
+
+    log.say('');
+    log.say('  title   : $title');
+    log.say('  chapters: ${chapters.length}');
+    log.say('  upload  : $sheetPath');
+  }
+
   /// Finds footage for every scene before a minute of encoding is spent.
   ///
   /// Rendering is the expensive step, and it is where an unshowable subject
@@ -1412,11 +1689,12 @@ class Runner {
               '${script.title}');
         }
         try {
-          rendered.add(await builder.build(
+          final built = await builder.build(
             script,
             publishTitle: titles[script.id],
             plan: plan,
-          ));
+          );
+          rendered.add(built.path);
         } on PermanentFailure catch (e) {
           // One bad script must not cost the whole batch.
           failed[script.id] = e.message;
@@ -1611,6 +1889,16 @@ class Runner {
         negatable: false,
         help: 'Choose a subject the history has not covered yet, instead of '
             'the one in config.yaml.',
+      )
+      ..addFlag(
+        'long-video',
+        negatable: false,
+        help: 'Write and render one long horizontal video about the thing '
+            'given with --topic.',
+      )
+      ..addOption(
+        'minutes',
+        help: 'How long the video should run. Default 6.',
       )
       ..addFlag(
         'check-footage',

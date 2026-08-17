@@ -32,14 +32,20 @@ class ClipScorer {
   /// still beats an irrelevant video by a wide margin. Kept small on purpose
   /// — the penalty is meant to break ties, not to rule stills out.
   static const _stillPenalty = 0.15;
-  static const _portraitBonus = 0.15;
 
-  /// Returns 0.0 (unrelated) to ~1.25 (every word matched, portrait, long
-  /// enough).
+  /// A clip already in the shape of the finished video needs no cropping, so
+  /// it keeps everything the camera framed. The bonus follows the video's
+  /// orientation rather than always favouring portrait: in a horizontal
+  /// frame a vertical clip is the one that has to lose its sides.
+  static const _rightShapeBonus = 0.15;
+
+  /// Returns 0.0 (unrelated) to ~1.25 (every word matched, in the right
+  /// shape, long enough).
   static double score(
     StockClip clip,
     String query, {
     double neededSeconds = 0,
+    bool landscape = false,
   }) {
     final queryWords = contentWords(query);
     if (queryWords.isEmpty) return 0;
@@ -55,7 +61,7 @@ class ClipScorer {
     if (relevance == 0) return 0;
 
     var multiplier = 1.0;
-    if (clip.isPortrait) multiplier += _portraitBonus;
+    if (clip.isPortrait != landscape) multiplier += _rightShapeBonus;
 
     if (clip.isStill) {
       // A still has no length to be too short, so the duration bonus would be
