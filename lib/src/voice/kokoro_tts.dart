@@ -55,10 +55,13 @@ class KokoroTts implements TtsProvider {
   @override
   String get fileExtension => 'wav';
 
-  /// Kokoro reads at roughly 165 words a minute at speed 1.0, and the speed
-  /// setting scales it directly.
+  /// Measured: a 895 word narration read at speed 1.3 ran 258.9 seconds,
+  /// which is 160 words a minute at speed 1.0. The speed setting scales it
+  /// directly.
+  static const baseWordsPerMinute = 160;
+
   @override
-  double get wordsPerSecond => 165 * speed / 60;
+  double get wordsPerSecond => baseWordsPerMinute * speed / 60;
 
   @override
   Future<void> ensureReady() async {

@@ -49,5 +49,6 @@ export 'src/publish/review.dart';
 export 'src/publish/youtube_auth.dart';
 export 'src/publish/youtube_uploader.dart';
 export 'src/scripts/script_validator.dart';
+export 'src/voice/kokoro_tts.dart';
 export 'src/voice/say_tts.dart';
 export 'src/voice/tts_provider.dart';

@@ -184,10 +184,12 @@ void main() {
     // second and came out at 4:19, because the voice reads at 3.5. The
     // number has to come from the voice that will read it.
 
-    test('macOS say is measured, not taken at its word', () {
-      // `say` documents 175 words a minute and reads 208 of them.
-      expect(SayTts.defaultWordsPerMinute, greaterThan(175));
-      expect(SayTts.defaultWordsPerMinute / 60, closeTo(3.47, 0.01));
+    test('the measured voice reads faster than the config assumed', () {
+      // 895 words read in 258.9 seconds at speed 1.3.
+      const measured = 895 / 258.9;
+      expect(KokoroTts.baseWordsPerMinute * 1.3 / 60, closeTo(measured, 0.05));
+      expect(measured, greaterThan(2.6),
+          reason: 'which is why six minutes came out as 4:19');
     });
 
     test('the writer asks for words at the pace it was given', () async {

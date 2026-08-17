@@ -26,9 +26,11 @@ class SayTts implements TtsProvider {
   /// `say -r`. Null uses the system default (~175 wpm).
   final int? wordsPerMinute;
 
-  /// Measured over a 895 word narration that ran 258.9 seconds at the default
-  /// rate. The documented 175 is the rate `say` claims, not the one it reads.
-  static const defaultWordsPerMinute = 208;
+  /// The rate `say` documents for its default. Not measured here — this
+  /// project runs on Kokoro, and the one long video that was timed was read
+  /// by that. Treat it as an estimate: if a video read by `say` comes out
+  /// short, this is the number that was wrong.
+  static const defaultWordsPerMinute = 175;
 
   @override
   double get wordsPerSecond => (wordsPerMinute ?? defaultWordsPerMinute) / 60;
