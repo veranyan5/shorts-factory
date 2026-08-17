@@ -121,6 +121,19 @@ void main() {
     test('ask for a direction, not a single video', () {
       expect(TopicSuggester.systemPrompt, contains('ten separate videos'));
     });
+
+    test('forbid the list of examples that causes the repetition', () {
+      // A real batch: "retail fixtures, such as trolleys, scanners, freezer
+      // doors and turnstiles" produced three trolley videos and two about
+      // scanners, because the writer took the list as the assignment.
+      expect(TopicSuggester.systemPrompt, contains('Do not list examples'));
+      expect(TopicSuggester.systemPrompt, contains('takes the list as the'));
+    });
+
+    test('require breadth, not one room', () {
+      expect(TopicSuggester.systemPrompt, contains('one room'));
+      expect(TopicSuggester.systemPrompt, contains('need share an object'));
+    });
   });
 
   test('the schema stays inside the API subset', () {

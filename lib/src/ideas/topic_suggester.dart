@@ -72,11 +72,25 @@ events, abstract ideas, specific named people, or the moment something breaks.
 A subject nobody can film is a subject that produces videos with nothing on
 screen.
 
-It also has to hold ten separate videos. "Why coins have ridges" is one video;
-"why everyday objects are shaped the way they are" is ten.
+It also has to hold ten separate videos about ten different objects. This is
+where a subject usually fails, and it fails in a way that looks fine when
+written down.
 
-Give a subject, not a title. It is a direction to write within, and it will be
-handed to a writer along with the audience.''';
+Do not list examples. A subject that says "shop fixtures, such as trolleys,
+scanners, freezer doors and turnstiles" reads as helpful and is not: ten
+videos across six named things means two videos about trolleys and two about
+scanners, and the batch comes out saying "in a grocery store" every other
+line. Naming the objects is what causes the repetition, because the writer
+takes the list as the assignment.
+
+Do not confine it to one room, one shop or one trade either. "Retail fixtures"
+is a shelf; "objects designed to survive being handled by strangers" spans a
+trolley, a cash machine, a park bench and a library book, and no two videos
+need share an object.
+
+Give a subject, not a title and not a list. One phrase naming what the videos
+have in common, wide enough that ten of them can each be about something
+else.''';
 
   static String promptFor({
     required TopicHistory history,
