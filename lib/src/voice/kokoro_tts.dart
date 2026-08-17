@@ -55,6 +55,11 @@ class KokoroTts implements TtsProvider {
   @override
   String get fileExtension => 'wav';
 
+  /// Kokoro reads at roughly 165 words a minute at speed 1.0, and the speed
+  /// setting scales it directly.
+  @override
+  double get wordsPerSecond => 165 * speed / 60;
+
   @override
   Future<void> ensureReady() async {
     if (!File(pythonPath).existsSync()) {

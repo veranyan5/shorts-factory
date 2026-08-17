@@ -69,6 +69,11 @@ class ElevenLabsTts implements TtsProvider {
   @override
   String get fileExtension => 'mp3';
 
+  /// ElevenLabs reads at a deliberate, narration-like pace — slower than a
+  /// system voice at its default rate.
+  @override
+  double get wordsPerSecond => 150 / 60;
+
   @override
   Future<void> ensureReady() async {
     if (apiKey.isEmpty) {

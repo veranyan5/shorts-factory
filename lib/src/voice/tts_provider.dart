@@ -84,5 +84,17 @@ abstract class TtsProvider {
   /// File extension this backend writes, without the dot.
   String get fileExtension;
 
+  /// Roughly how fast this voice reads, in words per second.
+  ///
+  /// Used to decide how many words to ask for before any of them are spoken.
+  /// It has to come from the voice rather than from a setting, because the
+  /// setting was guessed once and then quietly wrong for every voice: a six
+  /// minute video written against 2.6 words a second came out at four minutes
+  /// and nineteen seconds, because the voice actually reads at 3.5.
+  ///
+  /// Measured, not nominal. macOS `say` is documented at 175 words a minute
+  /// and reads 208 of them.
+  double get wordsPerSecond => 2.6;
+
   void close();
 }

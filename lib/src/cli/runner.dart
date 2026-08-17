@@ -892,21 +892,42 @@ class Runner {
         ? (config.video.width, config.video.height)
         : (config.video.height, config.video.width);
 
+    // Resolved before a word is written: the voice's own reading speed is
+    // what decides how many words six minutes is, and asking the config
+    // instead produced a four minute video.
+    final ffmpeg = await Ffmpeg.resolve();
+    final tts = createTtsProvider(
+      config: config,
+      env: env,
+      ffmpeg: ffmpeg,
+      paths: paths,
+    );
+    await tts.ensureReady();
+
     final writingLlm = createLlmProvider(config, env);
     await writingLlm.ensureReady();
 
     log.say('');
     log.say('  Shorts Factory — long video');
     log.say('  subject : $subject');
-    log.say('  length  : ${minutes.toStringAsFixed(0)} minutes');
+    log.say('  length  : ${minutes.toStringAsFixed(0)} minutes '
+        '(~${(seconds * tts.wordsPerSecond).round()} words at '
+        '${tts.wordsPerSecond.toStringAsFixed(1)} words a second)');
     log.say('  frame   : ${long.$1}x${long.$2}');
+    log.say('  voice   : ${tts.displayName}'
+        '  [${tts.isPaid ? "PAID" : "FREE"}]');
+    log.say('  ffmpeg  : ${ffmpeg.describe}');
     log.say('  model   : ${writingLlm.displayName}'
         '  [${writingLlm.isPaid ? "PAID" : "FREE"}]');
 
     final LongScript? written;
     try {
-      written = await LongWriter(config: config, llm: writingLlm, log: log)
-          .write(subject: subject, totalSeconds: seconds);
+      written = await LongWriter(
+        config: config,
+        llm: writingLlm,
+        log: log,
+        wordsPerSecond: tts.wordsPerSecond,
+      ).write(subject: subject, totalSeconds: seconds);
     } finally {
       writingLlm.close();
     }
@@ -953,18 +974,6 @@ class Runner {
       },
     );
 
-    final ffmpeg = await Ffmpeg.resolve();
-    final tts = createTtsProvider(
-      config: config,
-      env: env,
-      ffmpeg: ffmpeg,
-      paths: paths,
-    );
-    await tts.ensureReady();
-
-    log.say('  voice   : ${tts.displayName}'
-        '  [${tts.isPaid ? "PAID" : "FREE"}]');
-    log.say('  ffmpeg  : ${ffmpeg.describe}');
     log.say('');
 
     final pexels = PexelsClient(

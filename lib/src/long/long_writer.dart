@@ -71,11 +71,21 @@ class LongWriter {
     required this.llm,
     required this.log,
     this.attemptsPerSection = 2,
-  });
+    double? wordsPerSecond,
+  }) : wordsPerSecond = wordsPerSecond ?? config.scripts.wordsPerSecond;
 
   final AppConfig config;
   final LlmProvider llm;
   final Logger log;
+
+  /// How fast the voice that will read this actually reads.
+  ///
+  /// Taken from the voice rather than from the config, because the config
+  /// setting is one number for every backend and was wrong for the one in
+  /// use: six minutes asked for against 2.6 words a second came back as four
+  /// minutes and nineteen seconds. Length is the one thing a long video
+  /// cannot be casual about — it is what separates it from a Short.
+  final double wordsPerSecond;
 
   /// How many times a part is rewritten before the video goes on without it.
   final int attemptsPerSection;
@@ -102,7 +112,6 @@ class LongWriter {
     }
     log.say('');
 
-    final wordsPerSecond = config.scripts.wordsPerSecond;
     final wordsPerSection =
         (totalSeconds * wordsPerSecond / outline.sections.length).round();
 
@@ -216,10 +225,8 @@ class LongWriter {
     required int words,
     required String previousEnding,
   }) async {
-    final expectedScenes = (words / config.scripts.wordsPerSecond /
-            secondsPerScene)
-        .round()
-        .clamp(2, 40);
+    final expectedScenes =
+        (words / wordsPerSecond / secondsPerScene).round().clamp(2, 40);
 
     // The same rules the short-form path enforces, measured against this part
     // rather than a whole video: a part is a script in every way that the
@@ -230,13 +237,13 @@ class LongWriter {
         maxScenes: expectedScenes * 2,
         minQueriesPerScene: config.scripts.minQueriesPerScene,
         maxQueriesPerScene: config.scripts.maxQueriesPerScene,
-        wordsPerSecond: config.scripts.wordsPerSecond,
+        wordsPerSecond: wordsPerSecond,
         durationTolerance: 1.6,
         bannedOpeners: index == 0 ? config.scripts.bannedOpeners : const [],
         callToAction: false,
       ),
       video: VideoConfig(
-        durationSeconds: (words / config.scripts.wordsPerSecond).round(),
+        durationSeconds: (words / wordsPerSecond).round(),
         resolution: config.video.resolution,
         fps: config.video.fps,
       ),
@@ -288,7 +295,7 @@ class LongWriter {
           title: outline.sections[index].title,
           narration: written.narration,
           scenes: written.scenes,
-        ).withDerivedTimings(config.scripts.wordsPerSecond),
+        ).withDerivedTimings(wordsPerSecond),
       );
 
       if (problems.isEmpty) return (written, usage);

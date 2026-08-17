@@ -178,4 +178,175 @@ void main() {
       );
     });
   });
+
+  group('how long six minutes is', () {
+    // The first long video was written against the configured 2.6 words a
+    // second and came out at 4:19, because the voice reads at 3.5. The
+    // number has to come from the voice that will read it.
+
+    test('macOS say is measured, not taken at its word', () {
+      // `say` documents 175 words a minute and reads 208 of them.
+      expect(SayTts.defaultWordsPerMinute, greaterThan(175));
+      expect(SayTts.defaultWordsPerMinute / 60, closeTo(3.47, 0.01));
+    });
+
+    test('the writer asks for words at the pace it was given', () async {
+      final slow = _FakeLlm();
+      final fast = _FakeLlm();
+
+      await LongWriter(
+        config: _config(),
+        llm: slow,
+        log: _quiet(),
+        wordsPerSecond: 2.6,
+      ).write(subject: 'the anchor', totalSeconds: 360);
+
+      await LongWriter(
+        config: _config(),
+        llm: fast,
+        log: _quiet(),
+        wordsPerSecond: SayTts.defaultWordsPerMinute / 60,
+      ).write(subject: 'the anchor', totalSeconds: 360);
+
+      expect(_wordsAskedFor(fast), greaterThan(_wordsAskedFor(slow)),
+          reason: 'a faster voice needs more words to fill six minutes');
+    });
+
+    test('the pace defaults to the config when no voice says otherwise', () {
+      final writer = LongWriter(
+        config: _config(),
+        llm: _FakeLlm(),
+        log: _quiet(),
+      );
+
+      expect(writer.wordsPerSecond, _config().scripts.wordsPerSecond);
+    });
+  });
 }
+
+/// A logger that keeps the run's banner out of the test output.
+Logger _quiet() =>
+    Logger(minLevel: LogLevel.error, useColor: false, sink: (_) {});
+
+/// The word count the first part was asked for.
+int _wordsAskedFor(_FakeLlm llm) {
+  final prompt = llm.prompts.last;
+  final match = RegExp(r'Write about (\d+) words').firstMatch(prompt);
+  return int.parse(match!.group(1)!);
+}
+
+/// Plans two parts, then answers every part request with the same stub.
+class _FakeLlm implements LlmProvider {
+  final List<String> prompts = [];
+
+  @override
+  String get id => 'fake';
+  @override
+  String get displayName => 'Fake';
+  @override
+  bool get isPaid => false;
+  @override
+  Future<void> ensureReady() async {}
+  @override
+  void close() {}
+
+  @override
+  Future<LlmResult> generateJson(LlmRequest request) async {
+    prompts.add(request.prompt);
+
+    if (request.prompt.startsWith('The thing:')) {
+      return LlmResult(
+        json: const {
+          'subject': 'the anchor',
+          'promise': 'It does not hold by weight.',
+          'sections': [
+            {'title': 'Opening', 'covers': 'what it looks like'},
+            {'title': 'The turn', 'covers': 'why weight is not the point'},
+          ],
+        },
+        usage: const LlmUsage(),
+      );
+    }
+
+    // Deliberately not a valid part: this test reads the prompts, and a
+    // rejected answer still records what was asked for.
+    return LlmResult(json: const {}, usage: const LlmUsage());
+  }
+}
+
+AppConfig _config() => AppConfig(
+      topic: 'Anchors',
+      language: 'English',
+      audience: 'viewers in the United States',
+      ideas: IdeasConfig(
+        numberOfIdeas: 10,
+        batchSize: 10,
+        numberOfSelectedIdeas: 10,
+        duplicateThreshold: 0.6,
+        weights: ScoreWeights(
+          viral: 0.30,
+          curiosity: 0.30,
+          shareability: 0.20,
+          visual: 0.20,
+        ),
+      ),
+      video: VideoConfig(durationSeconds: 25, resolution: '1080x1920', fps: 30),
+      scripts: ScriptsConfig(
+        minScenes: 3,
+        maxScenes: 6,
+        minQueriesPerScene: 2,
+        maxQueriesPerScene: 5,
+        wordsPerSecond: 2.6,
+        durationTolerance: 1.2,
+        bannedOpeners: const [],
+        callToAction: false,
+      ),
+      voice: VoiceConfig(
+        provider: 'say',
+        elevenlabsVoice: 'rachel',
+        elevenlabsModel: 'eleven_multilingual_v2',
+        sayVoice: 'Samantha',
+        kokoroVoice: 'am_michael',
+        kokoroSpeed: 1.0,
+      ),
+      schedule: ScheduleConfig(enabled: false, slots: const []),
+      factCheck: FactCheckConfig(
+        enabled: false,
+        provider: 'mock',
+        claudeModel: 'claude-haiku-4-5',
+        ollamaModel: 'gemma3:12b',
+        geminiModel: 'gemini-3.1-flash-lite',
+      ),
+      footage: FootageConfig(
+        llmSelection: false,
+        clipsPerQuery: 15,
+        shortlistSize: 12,
+        maxWeakScenes: 1,
+        provider: 'mock',
+        claudeModel: 'claude-haiku-4-5',
+        ollamaModel: 'gemma3:12b',
+        geminiModel: 'gemini-3.1-flash-lite',
+      ),
+      render: RenderConfig(
+        motion: true,
+        transitionSeconds: 0.4,
+        subtitleMarginV: 440,
+        subtitleStyle: 'word',
+        subtitleFontSize: 96,
+        musicEnabled: false,
+        musicVolume: 0.12,
+      ),
+      llm: LlmConfig(
+        provider: 'fake',
+        claudeModel: 'claude-opus-5',
+        ollamaModel: 'llama3.1:8b',
+        geminiModel: 'gemini-3.1-flash-lite',
+        ollamaHost: 'http://localhost:11434',
+        maxTokens: 4000,
+        effort: 'low',
+      ),
+      network: NetworkConfig(
+        retryCount: 1,
+        timeout: const Duration(seconds: 30),
+      ),
+    );
