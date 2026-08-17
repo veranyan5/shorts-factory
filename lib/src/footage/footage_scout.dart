@@ -37,6 +37,7 @@ class FootageScout {
     this.pixabay,
     this.selector,
     this.includeStills = true,
+    this.stillsThreshold = 4,
   });
 
   final PexelsClient pexels;
@@ -49,8 +50,18 @@ class FootageScout {
   /// overlap alone.
   final LlmClipSelector? selector;
 
-  /// Whether photographs join the video in the candidate pool.
+  /// Whether photographs may join the video in the candidate pool.
   final bool includeStills;
+
+  /// How many clearly matching video candidates make a photo search
+  /// unnecessary.
+  ///
+  /// Photographs doubled the number of requests per scene, and Pexels allows
+  /// 200 an hour: a batch of ten scripts spent the whole allowance in its
+  /// first minutes and then ran without its best library. Searching for
+  /// photographs only when the video shelves come up short puts most scenes
+  /// back on two requests and keeps the stills for the scenes that need them.
+  final int stillsThreshold;
 
   /// Sources that have hit their rate limit during this run.
   ///
@@ -72,6 +83,35 @@ class FootageScout {
     return lower.contains('rate limit') || lower.contains('429');
   }
 
+  /// Runs [search], turning a rate limit into a failure worth no retries.
+  ///
+  /// The clients report a 429 as transient, which is right for a queue and
+  /// wrong for an allowance: waiting two seconds and asking again cannot
+  /// restore something measured in hours, and the scene pays six seconds to
+  /// learn what the first answer already said.
+  static Future<List<StockClip>> _giveUpOnRateLimit(
+    Future<List<StockClip>> Function() search,
+  ) async {
+    try {
+      return await search();
+    } on TransientFailure catch (e) {
+      if (_looksRateLimited(e.message)) throw PermanentFailure(e.message);
+      rethrow;
+    }
+  }
+
+  /// How many distinct candidates so far clearly match the line they must
+  /// illustrate.
+  ///
+  /// Distinct, because three queries about the same subject routinely return
+  /// the same clip three times, and one clip counted three times would report
+  /// a full shelf to a scene that has a single option.
+  static int _relevant(List<ScoredClip> candidates) => candidates
+      .where((c) => c.isRelevant)
+      .map((c) => c.clip.key)
+      .toSet()
+      .length;
+
   Future<FootageFind> find(
     Scene scene, {
     required double neededSeconds,
@@ -79,66 +119,74 @@ class FootageScout {
   }) async {
     final candidates = <ScoredClip>[];
 
-    for (final query in scene.searchQueries) {
-      final found = <StockClip>[];
+    // Each search is caught on its own: one library or one medium failing
+    // must not cost the scene everything the others found.
+    Future<void> collect(
+      String label,
+      String query,
+      Future<List<StockClip>> Function() search,
+    ) async {
+      if (_exhausted.contains(label)) return;
 
-      // Each search is caught on its own: one library or one medium failing
-      // must not cost the scene everything the others found.
-      Future<void> collect(
-        String label,
-        Future<List<StockClip>> Function() search,
-      ) async {
-        if (_exhausted.contains(label)) return;
+      try {
+        final found = await withRetry(
+          () => _giveUpOnRateLimit(search),
+          maxAttempts: 3,
+          log: log,
+          label: '$label "$query"',
+        );
 
-        try {
-          found.addAll(await withRetry(
-            search,
-            maxAttempts: 3,
-            log: log,
-            label: '$label "$query"',
+        for (final clip in found) {
+          if (usedClipIds.contains(clip.key)) continue;
+          candidates.add(ScoredClip(
+            clip: clip,
+            query: query,
+            score: ClipScorer.score(clip, query, neededSeconds: neededSeconds),
           ));
-        } on Object catch (e) {
-          // Anything at all, not just a typed failure: an unexpected error
-          // from one source must not cost the scene what the others found.
-          final message = e is PermanentFailure ? e.message : '$e';
+        }
+      } on Object catch (e) {
+        // Anything at all, not just a typed failure: an unexpected error
+        // from one source must not cost the scene what the others found.
+        final message = e is PermanentFailure ? e.message : '$e';
 
-          if (_looksRateLimited(message)) {
-            _exhausted.add(label);
-            log.warn('$label has hit its rate limit — skipping it for the '
-                'rest of this run. The other sources carry on.');
-          } else {
-            log.warn('$label search failed for "$query": $message');
-          }
+        if (_looksRateLimited(message)) {
+          _exhausted.add(label);
+          log.warn('$label has hit its rate limit — skipping it for the '
+              'rest of this run. The other sources carry on.');
+        } else {
+          log.warn('$label search failed for "$query": $message');
         }
       }
+    }
 
-      await collect('pexels', () => pexels.search(query, perPage: 15));
+    final second = pixabay;
 
-      final second = pixabay;
+    for (final query in scene.searchQueries) {
+      await collect('pexels', query, () => pexels.search(query, perPage: 15));
       if (second != null) {
-        await collect('pixabay', () => second.search(query, perPage: 15));
+        await collect(
+            'pixabay', query, () => second.search(query, perPage: 15));
       }
+    }
 
-      // Photographs, searched alongside the video. The video shelves are
-      // thin for anything specific — a named part, a particular machine —
-      // and a still of the right subject illustrates a line that a moving
-      // clip of the wrong one does not.
-      if (includeStills) {
-        await collect('pexels photos',
-            () => pexels.searchPhotos(query, perPage: 10));
+    // Photographs, and only once the video has been given its chance. The
+    // video shelves are thin for anything specific — a named part, a
+    // particular machine — and a still of the right subject illustrates a
+    // line that a moving clip of the wrong one does not. But a scene already
+    // holding several matching clips gains nothing from more candidates, and
+    // asking anyway is what spends an hourly allowance in a few minutes.
+    if (includeStills && _relevant(candidates) < stillsThreshold) {
+      for (final query in scene.searchQueries) {
+        // Pixabay first: it allows a hundred requests a minute against
+        // Pexels' two hundred an hour, so the scarce allowance is spent last
+        // and only when the generous one has not already answered.
         if (second != null) {
-          await collect('pixabay photos',
+          await collect('pixabay photos', query,
               () => second.searchImages(query, perPage: 10));
         }
-      }
-
-      for (final clip in found) {
-        if (usedClipIds.contains(clip.key)) continue;
-        candidates.add(ScoredClip(
-          clip: clip,
-          query: query,
-          score: ClipScorer.score(clip, query, neededSeconds: neededSeconds),
-        ));
+        if (_relevant(candidates) >= stillsThreshold) break;
+        await collect('pexels photos', query,
+            () => pexels.searchPhotos(query, perPage: 10));
       }
     }
 
