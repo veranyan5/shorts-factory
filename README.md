@@ -87,6 +87,24 @@ This lowers the rate of invented facts. It does not eliminate them: a check
 without sources is still one model's opinion of another's. The review step
 remains the thing that actually decides.
 
+
+## Installing the app
+
+```
+./tool/make_installer.sh
+```
+
+Builds the release app and wraps it in `dist/ShortsFactory.dmg` — open it and
+drag the app onto the Applications folder beside it.
+
+The image is not signed or notarised, which needs an Apple Developer ID.
+Without one, Gatekeeper stops the app on any Mac but the one that built it,
+and the first launch there has to be a right-click and Open.
+
+It installs the window, not the pipeline. The app drives `dart run`, which
+calls ffmpeg, the local speech synthesizer and, for some stages, Ollama. On a
+machine without those it opens and cannot run a single stage.
+
 ## Not repeating yourself
 
 Every batch records its topic and the titles it selected in

@@ -23,5 +23,6 @@ tool/kokoro-env/
 
 # Flutter build output and generated platform scaffolding
 app/build/
+dist/
 app/.dart_tool/
 app/pubspec.lock
