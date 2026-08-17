@@ -342,6 +342,37 @@ the reasons, instead of vanishing silently.
 
 ---
 
+## Long horizontal videos
+
+The other half of the channel. One video at a time, horizontal, five or six
+minutes, about a single ordinary thing:
+
+```bash
+dart run :shorts_factory --long-video --topic "the humble brick" --minutes 6
+```
+
+It is its own path, not a mode of the batch pipeline. There is one video, its
+subject is given rather than chosen, it is never selected against nine others
+and it is never archived when the next batch starts. It lands in `output/long/`
+with an `.srt` beside it and an `upload.md` carrying the title, description and
+chapter marks.
+
+Three things it does differently from a Short:
+
+**It is planned before it is written.** An outline names five to eight parts,
+and each part is written, validated and corrected on its own. Asked for in one
+request, a six minute narration comes back shapeless, and the rule that scene
+text must reproduce the narration word for word gets fifty chances to fail
+instead of five. A part that cannot be written costs one chapter, not the
+video.
+
+**Nothing is burned into the picture.** Long videos are watched with sound.
+The words ship beside the file as subtitles YouTube can read.
+
+**The length comes from the voice.** How many words six minutes is depends on
+who reads them, so the voice is resolved before the first word is written.
+Getting this from the config instead is what made the first one 4:19 long.
+
 ## Configuration
 
 Everything lives in `config/config.yaml`; keys live in `.env`. Neither is ever
