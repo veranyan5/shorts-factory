@@ -12,6 +12,7 @@ class Idea {
     required this.curiosityScore,
     required this.shareabilityScore,
     required this.visualPotential,
+    this.field = '',
     this.finalScore = 0,
   });
 
@@ -24,12 +25,20 @@ class Idea {
   final int shareabilityScore;
   final int visualPotential;
 
+  /// The wider field this idea belongs to — "animals", "bridges and tunnels".
+  ///
+  /// Empty when the batch was written on a single subject. When a batch is
+  /// spread across fields it is what keeps two videos from being about the
+  /// same corner of the world, and it becomes the subject line the script is
+  /// written against.
+  final String field;
+
   /// Weighted composite computed by IdeaSelector. 0 until scored.
   final double finalScore;
 
   /// Parses one item from a model response. Returns `null` for entries that
   /// are unusable, so one malformed idea can't fail a whole batch.
-  static Idea? tryParse(Object? node, {required int id}) {
+  static Idea? tryParse(Object? node, {required int id, String field = ''}) {
     if (node is! Map) return null;
 
     final title = _text(node['title']);
@@ -46,10 +55,13 @@ class Idea {
       curiosityScore: _score(node['curiosity_score']),
       shareabilityScore: _score(node['shareability_score']),
       visualPotential: _score(node['visual_potential']),
+      // The model's own answer when it was given a list to choose from,
+      // falling back to the field the caller asked the batch to cover.
+      field: _text(node['field']).isEmpty ? field : _text(node['field']),
     );
   }
 
-  Idea copyWith({int? id, double? finalScore}) => Idea(
+  Idea copyWith({int? id, double? finalScore, String? field}) => Idea(
         id: id ?? this.id,
         title: title,
         hook: hook,
@@ -58,6 +70,7 @@ class Idea {
         curiosityScore: curiosityScore,
         shareabilityScore: shareabilityScore,
         visualPotential: visualPotential,
+        field: field ?? this.field,
         finalScore: finalScore ?? this.finalScore,
       );
 
@@ -70,6 +83,7 @@ class Idea {
         'curiosity_score': curiosityScore,
         'shareability_score': shareabilityScore,
         'visual_potential': visualPotential,
+        if (field.isNotEmpty) 'field': field,
         'final_score': double.parse(finalScore.toStringAsFixed(2)),
       };
 
@@ -82,6 +96,7 @@ class Idea {
         curiosityScore: _score(json['curiosity_score']),
         shareabilityScore: _score(json['shareability_score']),
         visualPotential: _score(json['visual_potential']),
+        field: _text(json['field']),
         finalScore: (json['final_score'] as num?)?.toDouble() ?? 0,
       );
 

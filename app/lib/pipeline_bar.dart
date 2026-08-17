@@ -78,7 +78,7 @@ class _PipelineBarState extends State<PipelineBar> {
                         style: Theme.of(context).textTheme.bodyMedium,
                         decoration: const InputDecoration(
                           labelText: 'Topic for the next batch',
-                          hintText: 'Leave empty and one will be chosen',
+                          hintText: 'Leave empty for a video from each field',
                         ),
                       ),
                     ),

@@ -22,10 +22,12 @@ Idea _idea({
   int curiosity = 50,
   int shareability = 50,
   int visual = 50,
+  String field = '',
 }) =>
     Idea(
       id: id,
       title: title,
+      field: field,
       hook: hook,
       concept: 'concept',
       viralScore: viral,
@@ -159,6 +161,102 @@ void main() {
       ]);
 
       expect(result.selected.map((idea) => idea.id), [1, 2]);
+    });
+  });
+
+  group('one video per field', () {
+    // A batch written on one subject repeats itself however carefully the
+    // ideas are worded: ten videos across six shop fixtures came out as three
+    // about trolleys and two about scanners. Spreading the batch across
+    // fields removes the arithmetic that causes it.
+
+    // Deliberately unrelated wording, so nothing here is dropped as a
+    // near-duplicate and the only rule under test is the one about fields.
+    const distinct = [
+      ('Sparrow bones', 'Sparrow bones hold air where marrow should be.'),
+      ('Kettle scale', 'Limescale grows fastest exactly where heat gathers.'),
+      ('Viaduct arches', 'Roman arches carry weight sideways, into the ground.'),
+      ('Beetle shells', 'A beetle wing case is folded origami, not armour.'),
+      ('Anchor flukes', 'An anchor does not hold by weight but by digging in.'),
+      ('Compass needles', 'Magnetic north wanders far enough to redraw maps.'),
+    ];
+
+    Idea scored(int id, String field, int score) => _idea(
+          id: id,
+          title: distinct[id - 1].$1,
+          hook: distinct[id - 1].$2,
+          viral: score,
+          curiosity: score,
+          shareability: score,
+          visual: score,
+          field: field,
+        );
+
+    test('takes the best idea from each field', () {
+      final selected = IdeaSelector(_config(keep: 3)).select([
+        scored(1, 'birds', 60),
+        scored(2, 'birds', 90),
+        scored(3, 'cars and driving', 70),
+        scored(4, 'cars and driving', 50),
+        scored(5, 'bridges, tunnels and roads', 80),
+      ]).selected;
+
+      expect(selected.map((i) => i.field),
+          ['birds', 'bridges, tunnels and roads', 'cars and driving']);
+      expect(selected.map((i) => i.title), contains('Kettle scale'),
+          reason: 'the stronger of the two bird ideas');
+    });
+
+    test('a stronger idea does not take a second slot from its field', () {
+      // The whole point: the top three by score are all birds.
+      final selected = IdeaSelector(_config(keep: 2)).select([
+        scored(1, 'birds', 95),
+        scored(2, 'birds', 94),
+        scored(3, 'birds', 93),
+        scored(4, 'insects', 40),
+      ]).selected;
+
+      expect(selected.map((i) => i.field), ['birds', 'insects']);
+    });
+
+    test('a thin field costs the batch nothing', () {
+      // Only two fields are on offer and three videos are wanted. A batch of
+      // two spread perfectly is worth less than three with a repeat.
+      final selected = IdeaSelector(_config(keep: 3)).select([
+        scored(1, 'birds', 90),
+        scored(2, 'birds', 80),
+        scored(3, 'insects', 70),
+      ]).selected;
+
+      expect(selected, hasLength(3));
+      expect(selected.map((i) => i.field), ['birds', 'insects', 'birds']);
+    });
+
+    test('a batch on one subject is selected as it always was', () {
+      // Ideas carry no field then, and every one of them would otherwise
+      // count as the same field and the batch would come out as one video.
+      final selected = IdeaSelector(_config(keep: 3)).select([
+        _idea(id: 1, title: 'Alpha', hook: 'One distinct hook about alpha.'),
+        _idea(id: 2, title: 'Beta', hook: 'Another hook, on beta instead.'),
+        _idea(id: 3, title: 'Gamma', hook: 'A third, concerning gamma alone.'),
+      ]).selected;
+
+      expect(selected, hasLength(3));
+    });
+
+    test('a duplicate is reported once, not once per pass', () {
+      final result = IdeaSelector(_config(keep: 3)).select([
+        scored(1, 'birds', 90),
+        _idea(
+          id: 2,
+          title: 'Sparrow bones',
+          hook: 'Sparrow bones hold air where marrow should be.',
+          field: 'birds',
+        ),
+        scored(3, 'insects', 70),
+      ]);
+
+      expect(result.duplicatesRemoved, 1);
     });
   });
 }

@@ -57,14 +57,50 @@ makes the scores useful for selection.''';
     required String topic,
     required int count,
     required List<String> avoidTitles,
+    List<String> fields = const [],
   }) {
-    final buffer = StringBuffer()
-      ..writeln('Topic: $topic')
-      ..writeln()
-      ..writeln('Generate exactly $count short-form video ideas on this topic.')
+    final buffer = StringBuffer();
+
+    if (fields.isEmpty) {
+      buffer
+        ..writeln('Topic: $topic')
+        ..writeln()
+        ..writeln('Generate exactly $count short-form video ideas on this '
+            'topic.');
+    } else {
+      // A batch spread across fields, so that no two videos can be about the
+      // same corner of the world. Splitting the count evenly is what makes
+      // the selection later have something to choose between within each
+      // field rather than taking whatever that field happened to produce.
+      final each = (count / fields.length).ceil();
+      buffer.writeln('Generate exactly $count short-form video ideas, about '
+          '$each in each of these fields:');
+      for (final field in fields) {
+        buffer.writeln('- $field');
+      }
+      buffer
+        ..writeln()
+        ..writeln('Set each idea\'s "field" to the one it belongs to, copied '
+            'exactly from the list above. An idea that fits none of them is '
+            'not wanted, however good it is: another batch will cover its '
+            'field, and this one is judged on covering these.')
+        ..writeln()
+        ..writeln('Within a field, spread out. Ten ideas about one field '
+            'must not all be about one object in it — the field is where to '
+            'look, not what to talk about.');
+    }
+
+    buffer
       ..writeln()
       ..writeln('For each idea provide:')
-      ..writeln('- title: the internal working title of the video')
+      ..writeln('- title: the internal working title of the video');
+
+    if (fields.isNotEmpty) {
+      buffer.writeln('- field: which of the fields above it belongs to, '
+          'word for word');
+    }
+
+    buffer
       ..writeln('- hook: the exact first line of narration (max ~15 words)')
       ..writeln('- concept: 1-2 sentences on what the video shows and the '
           'payoff it delivers')
@@ -90,7 +126,7 @@ makes the scores useful for selection.''';
   /// `additionalProperties: false` and a complete `required` list, and there
   /// are no array-length or numeric-range keywords (those are rejected).
   /// Count and score ranges are therefore enforced in Dart, not by the schema.
-  static Map<String, dynamic> schema() => {
+  static Map<String, dynamic> schema({bool withField = false}) => {
         'type': 'object',
         'properties': {
           'ideas': {
@@ -99,6 +135,7 @@ makes the scores useful for selection.''';
               'type': 'object',
               'properties': {
                 'title': {'type': 'string'},
+                if (withField) 'field': {'type': 'string'},
                 'hook': {'type': 'string'},
                 'concept': {'type': 'string'},
                 'estimated_viral_score': {'type': 'integer'},
@@ -108,6 +145,7 @@ makes the scores useful for selection.''';
               },
               'required': [
                 'title',
+                if (withField) 'field',
                 'hook',
                 'concept',
                 'estimated_viral_score',

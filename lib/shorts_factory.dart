@@ -24,6 +24,7 @@ export 'src/ideas/idea_deduplicator.dart';
 export 'src/ideas/idea_generator.dart';
 export 'src/ideas/idea_prompts.dart';
 export 'src/ideas/idea_selector.dart';
+export 'src/ideas/subject_fields.dart';
 export 'src/ideas/topic_history.dart';
 export 'src/ideas/topic_suggester.dart';
 export 'src/llm/claude_provider.dart';

@@ -14,6 +14,13 @@ ideas:
   number_of_ideas: 100          # total ideas to generate
   batch_size: 20                # ideas per API request (keeps responses small + retryable)
   number_of_selected_ideas: 10  # videos per batch
+  # Spread the batch across fields, one video each — cars, animals, bridges,
+  # and so on — instead of writing ten videos on one subject. Ten videos on
+  # one subject repeat each other however carefully they are worded, because
+  # a subject holds fewer distinct things than a batch holds videos. When
+  # this is on the topic below is ignored and the fields are chosen by
+  # rotation, longest-unused first.
+  one_field_per_video: true
   # Weights used to compute the final score. Must sum to 1.0.
   weights:
     viral: 0.30

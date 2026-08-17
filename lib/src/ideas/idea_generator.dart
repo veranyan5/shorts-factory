@@ -24,6 +24,7 @@ class IdeaGenerator {
     required this.llm,
     required this.log,
     this.previousTitles = const [],
+    this.fields = const [],
   });
 
   final AppConfig config;
@@ -32,6 +33,15 @@ class IdeaGenerator {
 
   /// Titles from earlier batches, so this run does not repeat them.
   final List<String> previousTitles;
+
+  /// The fields this run spreads its videos across, one video each.
+  ///
+  /// Empty for a batch written on a single subject. Each request is given a
+  /// slice of them rather than all of them: a model asked for twenty ideas
+  /// across ten fields writes two of each and has nothing to be chosen
+  /// between, while the same twenty across two fields gives the selection ten
+  /// candidates per field and only the best survives.
+  final List<String> fields;
 
   /// How many earlier titles to show the model. Enough to prevent repeats,
   /// small enough not to bloat the prompt on a 100-idea run.
@@ -51,19 +61,25 @@ class IdeaGenerator {
       if (remaining <= 0) break;
       final wanted = remaining < batchSize ? remaining : batchSize;
 
+      final slice = _fieldsFor(batch - 1, batchCount);
       log.info('Batch $batch/$batchCount — requesting $wanted ideas '
-          '(${collected.length}/$target so far)');
+          '(${collected.length}/$target so far)'
+          '${slice.isEmpty ? "" : " on ${slice.join(", ")}"}');
 
       try {
         final result = await withRetry(
-          () => _requestBatch(wanted, collected),
+          () => _requestBatch(wanted, collected, slice),
           maxAttempts: config.network.retryCount,
           log: log,
           label: 'idea batch $batch',
         );
 
         usage = usage + result.usage;
-        final parsed = _parseIdeas(result.json, startId: collected.length + 1);
+        final parsed = _parseIdeas(
+          result.json,
+          startId: collected.length + 1,
+          allowed: slice,
+        );
 
         if (parsed.isEmpty) {
           failedBatches++;
@@ -93,7 +109,30 @@ class IdeaGenerator {
     );
   }
 
-  Future<LlmResult> _requestBatch(int count, List<Idea> alreadyHave) {
+  /// The fields request [index] of [batchCount] should cover.
+  ///
+  /// Split so that every field is asked for by exactly one request. A field
+  /// spread over two requests would be told twice that the other's ideas are
+  /// already taken, which is the one thing the avoid-list cannot express.
+  List<String> _fieldsFor(int index, int batchCount) {
+    if (fields.isEmpty) return const [];
+
+    final perBatch = (fields.length / batchCount).ceil();
+    final start = index * perBatch;
+    if (start >= fields.length) {
+      // More requests than fields: the tail requests re-cover the last ones
+      // rather than asking for nothing, since a batch has to fill its count.
+      return [fields[index % fields.length]];
+    }
+    final end = start + perBatch;
+    return fields.sublist(start, end > fields.length ? fields.length : end);
+  }
+
+  Future<LlmResult> _requestBatch(
+    int count,
+    List<Idea> alreadyHave,
+    List<String> slice,
+  ) {
     // Keep the most recent titles; older ones matter less for de-duplication.
     final from = alreadyHave.length > _maxAvoidTitles
         ? alreadyHave.length - _maxAvoidTitles
@@ -116,14 +155,19 @@ class IdeaGenerator {
           topic: config.topic,
           count: count,
           avoidTitles: avoid,
+          fields: slice,
         ),
-        jsonSchema: IdeaPrompts.schema(),
+        jsonSchema: IdeaPrompts.schema(withField: slice.isNotEmpty),
         maxTokens: config.llm.maxTokens,
       ),
     );
   }
 
-  List<Idea> _parseIdeas(Map<String, dynamic> json, {required int startId}) {
+  List<Idea> _parseIdeas(
+    Map<String, dynamic> json, {
+    required int startId,
+    List<String> allowed = const [],
+  }) {
     final rawList = json['ideas'];
     if (rawList is! List) {
       log.warn('Response had no "ideas" array.');
@@ -135,12 +179,18 @@ class IdeaGenerator {
     var skipped = 0;
 
     for (final node in rawList) {
-      final idea = Idea.tryParse(node, id: nextId);
+      final idea = Idea.tryParse(
+        node,
+        id: nextId,
+        // The field of record when the model answers with a wording of its
+        // own: without it the selection has nothing to spread the batch by.
+        field: allowed.isEmpty ? '' : allowed.first,
+      );
       if (idea == null) {
         skipped++;
         continue;
       }
-      ideas.add(idea);
+      ideas.add(_settleField(idea, allowed));
       nextId++;
     }
 
@@ -148,6 +198,33 @@ class IdeaGenerator {
       log.warn('Skipped $skipped malformed idea(s) in this batch.');
     }
     return ideas;
+  }
+
+  /// Puts an idea's field back on the list it was asked to choose from.
+  ///
+  /// Models paraphrase — "birds" comes back as "Birds", "wild birds", "birds
+  /// and flight". A field that does not match the list exactly is a field the
+  /// selection cannot group by, and the batch quietly stops being spread.
+  Idea _settleField(Idea idea, List<String> allowed) {
+    if (allowed.isEmpty || allowed.contains(idea.field)) return idea;
+
+    final answered = idea.field.toLowerCase();
+    for (final field in allowed) {
+      final known = field.toLowerCase();
+      if (answered == known ||
+          answered.contains(known) ||
+          known.contains(answered)) {
+        return idea.copyWith(field: field);
+      }
+    }
+
+    // Nothing recognisable: the idea is kept and filed under the field this
+    // request was for, since dropping it would cost the batch a video over a
+    // word.
+    log.debug('Idea "${idea.title}" answered with field "${idea.field}", '
+        'which is not one of the ones asked for — filing it under '
+        '"${allowed.first}".');
+    return idea.copyWith(field: allowed.first);
   }
 
   static bool _isFatal(String message) {

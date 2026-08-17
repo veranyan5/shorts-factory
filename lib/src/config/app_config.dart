@@ -76,6 +76,7 @@ class AppConfig {
         batchSize: _int(ideasNode['batch_size'], 20),
         numberOfSelectedIdeas: _int(ideasNode['number_of_selected_ideas'], 10),
         duplicateThreshold: _double(ideasNode['duplicate_threshold'], 0.60),
+        oneFieldPerVideo: _bool(ideasNode['one_field_per_video'], false),
         weights: ScoreWeights(
           viral: _double(weightsNode['viral'], 0.30),
           curiosity: _double(weightsNode['curiosity'], 0.30),
@@ -277,6 +278,7 @@ class IdeasConfig {
     required this.numberOfSelectedIdeas,
     required this.duplicateThreshold,
     required this.weights,
+    this.oneFieldPerVideo = false,
   });
 
   final int numberOfIdeas;
@@ -285,12 +287,17 @@ class IdeasConfig {
   final double duplicateThreshold;
   final ScoreWeights weights;
 
+  /// Whether the batch is spread across fields, one video each, instead of
+  /// being written on a single subject.
+  final bool oneFieldPerVideo;
+
   IdeasConfig copyWith({int? numberOfIdeas}) => IdeasConfig(
         numberOfIdeas: numberOfIdeas ?? this.numberOfIdeas,
         batchSize: batchSize,
         numberOfSelectedIdeas: numberOfSelectedIdeas,
         duplicateThreshold: duplicateThreshold,
         weights: weights,
+        oneFieldPerVideo: oneFieldPerVideo,
       );
 }
 

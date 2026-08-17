@@ -89,7 +89,10 @@ class ScriptGenerator {
 
       final basePrompt = ScriptPrompts.forIdea(
         idea: idea,
-        topic: config.topic,
+        // Its own field when the batch is spread across several. The batch
+        // topic is then a list of ten fields, and handing that to a writer
+        // working on one of them is an invitation to drag the other nine in.
+        topic: idea.field.isEmpty ? config.topic : idea.field,
         durationSeconds: config.video.durationSeconds,
         scripts: config.scripts,
       );

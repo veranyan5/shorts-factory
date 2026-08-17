@@ -29,22 +29,58 @@ class IdeaSelector {
     // the one dropped.
     final kept = <Idea>[];
     final keptTokens = <_IdeaTokens>[];
+    final takenFields = <String>{};
+    final counted = <Idea>{};
     var duplicates = 0;
 
-    for (final idea in scored) {
+    bool consider(Idea idea, {required bool oneEach}) {
+      if (kept.length >= config.numberOfSelectedIdeas) return false;
+
       final tokens = _IdeaTokens.of(idea);
       final isDuplicate = keptTokens.any(
         (other) => tokens.resembles(other, config.duplicateThreshold),
       );
 
+      // Judged before the field rule, so a repeat is reported as a repeat
+      // rather than disappearing because its field happened to be taken.
+      // Counted at most once: an idea rejected on the first pass is offered
+      // again on the second, and counting it twice would report more repeats
+      // than the batch contained.
       if (isDuplicate) {
-        duplicates++;
-        continue;
+        if (counted.add(idea)) duplicates++;
+        return false;
       }
+
+      if (oneEach &&
+          idea.field.isNotEmpty &&
+          takenFields.contains(idea.field)) {
+        return false;
+      }
+
       kept.add(idea);
       keptTokens.add(tokens);
+      takenFields.add(idea.field);
+      return true;
+    }
 
-      if (kept.length >= config.numberOfSelectedIdeas) break;
+    // First pass: the best idea from each field, so the batch covers as many
+    // fields as it has videos. Ideas carry no field when the batch was
+    // written on a single subject, and then this pass is the only one that
+    // does anything.
+    for (final idea in scored) {
+      consider(idea, oneEach: true);
+    }
+
+    // Second pass: fill what is left. A field whose ideas were all weak, or
+    // all duplicates of something better, would otherwise cost the batch a
+    // video — and a batch of nine spread perfectly is worth less than ten
+    // with two from one field.
+    if (kept.length < config.numberOfSelectedIdeas) {
+      final already = kept.toSet();
+      for (final idea in scored) {
+        if (already.contains(idea)) continue;
+        consider(idea, oneEach: false);
+      }
     }
 
     // Renumber 1..N so downstream stages get stable, contiguous ids.

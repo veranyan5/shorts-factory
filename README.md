@@ -347,6 +347,19 @@ the reasons, instead of vanishing silently.
 Everything lives in `config/config.yaml`; keys live in `.env`. Neither is ever
 hardcoded in source — including the topic and the audience.
 
+The topic is a fallback. With `one_field_per_video` on — as it is in the
+shipped config — each batch is spread across fields instead, one video per
+field, and the topic is used only when the flag is off or a subject is given
+by hand with `--topic`.
+
+Ten videos on one subject repeat each other however carefully the ideas are
+worded, because a subject holds fewer distinct things than a batch holds
+videos: ten videos across six named shop fixtures came out as three about
+trolleys, two about freezer doors and two about scanners. Handing each video
+its own field removes the arithmetic that causes it. The fields are chosen by
+rotation, longest-unused first, so the pool is walked through before anything
+comes back.
+
 ```yaml
 topic: "Everyday American foods with origins that sound made up"
 language: "English"
@@ -356,6 +369,7 @@ audience: "viewers in the United States"
 
 ideas:
   number_of_selected_ideas: 6   # matches the YouTube daily upload quota
+  one_field_per_video: true     # spread the batch across fields, one each
   weights:                      # must sum to 1.0
     viral: 0.30
     curiosity: 0.30

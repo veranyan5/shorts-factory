@@ -15,6 +15,7 @@ import '../ideas/idea_deduplicator.dart';
 import '../ideas/idea_generator.dart';
 import '../facts/fact_checker.dart';
 import '../ideas/idea_selector.dart';
+import '../ideas/subject_fields.dart';
 import '../ideas/topic_history.dart';
 import '../ideas/topic_suggester.dart';
 import '../llm/llm_factory.dart';
@@ -191,10 +192,36 @@ class Runner {
     try {
       await llm.ensureReady();
 
+      // Whether this run will invent ideas, which is what decides where the
+      // subject comes from: a run that only writes scripts must take the
+      // subject from the batch it is writing for.
+      final generatesIdeas = args.flag('generate-ideas') ||
+          (!args.flag('generate-scripts') && !args.flag('generate-metadata'));
+      var choseFields = false;
+
       // Resolved before the banner, so the banner states the subject the run
       // will actually use. Printing the configured one first and replacing it
       // later reads as the flag having been ignored.
-      if (args.flag('auto-topic')) {
+      //
+      // A batch spread across fields chooses them here. No model is asked:
+      // the pool is fixed and the rotation is arithmetic, and a subject
+      // chosen by a model was exactly what produced ten videos about one
+      // shop's fixtures.
+      // A subject given by hand wins: --topic is how someone says what this
+      // particular batch is to be about, and spreading it across fields would
+      // throw that away without saying so.
+      if (config.ideas.oneFieldPerVideo &&
+          generatesIdeas &&
+          args.option('topic') == null) {
+        final fields = SubjectFields.pick(
+          count: config.ideas.numberOfSelectedIdeas,
+          history: TopicHistory.load(paths.topicHistoryFile),
+        );
+        config = config.copyWith(topic: SubjectFields.label(fields));
+        choseFields = true;
+        log.info('This batch covers ${fields.length} fields, one video each: '
+            '${fields.join(", ")}.');
+      } else if (args.flag('auto-topic')) {
         final chosen = await TopicSuggester(
           llm: llm,
           log: log,
@@ -217,7 +244,7 @@ class Runner {
       // instead was wrong twice over: the banner announced a subject the run
       // was not using, and the resume guards compared saved work against it
       // and regenerated everything they thought belonged to another batch.
-      if (!args.flag('generate-ideas')) {
+      if (!args.flag('generate-ideas') && !choseFields) {
         final batchTopic = _batchTopic();
         if (batchTopic != null && batchTopic != config.topic) {
           config = config.copyWith(topic: batchTopic);
@@ -362,6 +389,9 @@ class Runner {
         llm: llm,
         log: log,
         previousTitles: history.recentTitles(),
+        fields: config.ideas.oneFieldPerVideo
+            ? SubjectFields.parse(config.topic)
+            : const [],
       ).generate();
 
       rawIdeas = result.ideas;
