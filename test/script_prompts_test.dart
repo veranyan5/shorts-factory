@@ -47,6 +47,31 @@ void main() {
     });
   });
 
+  group('the shape of a script', () {
+    final prompt = ScriptPrompts.system(
+      callToAction: true,
+      language: 'English',
+      durationSeconds: 25,
+      audience: 'viewers in the United States',
+    );
+
+    test('puts the answer before the explanation', () {
+      // Measured on the channel: 7.7 seconds watched of a 20 second video.
+      // That is an audience that heard the question, sat through the setup
+      // and left before the payoff.
+      final answerAt = prompt.indexOf('ANSWER');
+      final whyAt = prompt.indexOf('WHY');
+
+      expect(answerAt, greaterThan(0));
+      expect(answerAt, lessThan(whyAt));
+    });
+
+    test('says why, so the rule is not mistaken for a preference', () {
+      expect(prompt, contains('7.7 seconds'));
+      expect(prompt, contains('So do not build to the surprise'));
+    });
+  });
+
   group('the hook instructions', () {
     final prompt = ScriptPrompts.system(
       callToAction: true,
@@ -166,7 +191,8 @@ void main() {
     );
 
     expect(system, contains('HOOK'));
-    expect(system, contains('PAYOFF'));
+    expect(system, contains('ANSWER'));
+    expect(system, contains('WHY'));
     expect(system, contains('English'));
   });
 

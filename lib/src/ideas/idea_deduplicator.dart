@@ -53,7 +53,8 @@ class IdeaDeduplicator {
 
     final drop = _dropList(result.json, ideas);
     if (drop.isEmpty) {
-      log.info('No repeated subjects among ${ideas.length} ideas.');
+      log.info('Nothing repeated, contradicted or crowded among '
+          '${ideas.length} ideas.');
       return ideas;
     }
 
@@ -67,13 +68,27 @@ class IdeaDeduplicator {
       return ideas;
     }
 
+    final reasons = _reasons(result.json);
     for (final id in drop) {
       final idea = ideas.firstWhere((i) => i.id == id);
-      log.info('Dropping #${idea.id} "${idea.title}" — same subject as '
-          'another idea.');
+      log.info('Dropping #${idea.id} "${idea.title}" — '
+          '${reasons[id] ?? "same subject as another idea"}');
     }
 
     return ideas.where((idea) => !drop.contains(idea.id)).toList();
+  }
+
+  /// Why each idea was dropped, so the log says which of the three rules
+  /// fired rather than leaving it to be guessed.
+  Map<int, String> _reasons(Map<String, dynamic> json) {
+    final raw = json['duplicates'];
+    if (raw is! List) return const {};
+
+    return {
+      for (final node in raw.whereType<Map<String, dynamic>>())
+        if ((node['drop_id'] as num?)?.toInt() case final id?)
+          id: node['reason']?.toString() ?? '',
+    };
   }
 
   /// The ids the model asked to drop, filtered to ones that exist.
@@ -91,26 +106,34 @@ class IdeaDeduplicator {
 
   static const systemPrompt = '''
 You are given a list of ideas for short videos, each with a title and the
-first line of its narration.
+first line of its narration. They will be published as one batch, so they are
+judged together, not one at a time.
 
-Some of them are the same video written twice. Two ideas are the same when a
-viewer who watched one would learn nothing new from the other — the same
-object, the same mechanism, the same surprise. Different words do not make
-them different videos.
+Name an idea to drop when any of these is true.
 
-They are not duplicates merely for sharing a subject area. Two ideas about
-crosswalk buttons are duplicates only if they make the same point about them;
-one about why the button is often disconnected and one about how the sensor
-detects a waiting pedestrian are two videos.
+It repeats another. A viewer who watched one would learn nothing new from the
+other — the same object, the same mechanism, the same surprise. Different
+words do not make them different videos.
 
-For each duplicate, name the idea to drop and the one it repeats. Keep the
-one that states its surprise more sharply. Report nothing when nothing
-repeats — that is the ordinary case, and inventing duplicates costs the batch
-videos it could have had.''';
+It contradicts another. One says a door sags because the pins wear out;
+another says the door is not sagging at all and the hinges have adjustment
+screws. Published together they make the channel look like it does not know.
+Drop the weaker claim, not both.
+
+It is the third about one thing. Two ideas about hinges are a subject the
+channel covers; three out of nine is a channel about hinges. Keep the two
+that state their surprise most sharply and drop the rest.
+
+Note that a shared subject alone is not enough. Two ideas about crosswalk
+buttons are fine if they make different points — one about why the button is
+often disconnected, one about how the sensor detects a waiting pedestrian.
+
+Report nothing when nothing qualifies. That is the ordinary case, and
+inventing reasons costs the batch videos it could have had.''';
 
   static String promptFor(List<Idea> ideas) {
     final buffer = StringBuffer()
-      ..writeln('Which of these are the same video?')
+      ..writeln('Which of these should not go out together?')
       ..writeln();
 
     for (final idea in ideas) {
@@ -141,11 +164,12 @@ videos it could have had.''';
                 },
                 'repeats_id': {
                   'type': 'integer',
-                  'description': 'The idea it says the same thing as.',
+                  'description': 'The idea it repeats, contradicts or crowds.',
                 },
                 'reason': {
                   'type': 'string',
-                  'description': 'What both videos would tell the viewer.',
+                  'description': 'Repeats it, contradicts it, or is the '
+                      'third about the same thing — and which.',
                 },
               },
             },

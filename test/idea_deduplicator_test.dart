@@ -126,8 +126,23 @@ void main() {
 
     test('warn against treating a shared subject as a repeat', () {
       // Otherwise a batch on one topic collapses to a single video.
-      expect(IdeaDeduplicator.systemPrompt, contains('subject area'));
-      expect(IdeaDeduplicator.systemPrompt, contains('two videos'));
+      expect(IdeaDeduplicator.systemPrompt, contains('shared subject alone'));
+      expect(IdeaDeduplicator.systemPrompt, contains('different points'));
+    });
+
+    test('catch two ideas that contradict each other', () {
+      // A real batch carried both "your door sags because the pins wear out"
+      // and "your door is not sagging, the hinges have adjustment screws".
+      // Published together they make the channel look like it does not know.
+      expect(IdeaDeduplicator.systemPrompt, contains('contradicts another'));
+      expect(IdeaDeduplicator.systemPrompt, contains('look like it does not'));
+    });
+
+    test('cap how many videos one thing gets in a batch', () {
+      // Three of nine were about hinges. Nothing repeated exactly; the batch
+      // was still about hinges.
+      expect(IdeaDeduplicator.systemPrompt, contains('third about one thing'));
+      expect(IdeaDeduplicator.systemPrompt, contains('channel about hinges'));
     });
   });
 
