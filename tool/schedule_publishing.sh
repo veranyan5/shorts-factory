@@ -31,7 +31,12 @@
 # project's own binary instead of to the whole Dart SDK.
 #
 # Usage:
-#   tool/schedule_publishing.sh install [every-minutes] [per-run]
+#   tool/schedule_publishing.sh install [every-minutes] [per-run] [privacy]
+#
+# privacy is private (default), unlisted or public. "public" also drops the
+# scheduled slots from config.yaml, because YouTube accepts a publish time
+# only on a private video: asking for both is a contradiction, and the
+# hourly cadence already spreads them.
 #   tool/schedule_publishing.sh status
 #   tool/schedule_publishing.sh uninstall
 
@@ -46,6 +51,12 @@ case "${1:-}" in
   install)
     EVERY="${2:-60}"
     PER_RUN="${3:-2}"
+    PRIVACY="${4:-private}"
+
+    case "$PRIVACY" in
+      private|unlisted|public) ;;
+      *) echo "privacy must be private, unlisted or public." >&2; exit 64 ;;
+    esac
 
     if ! command -v dart >/dev/null; then
       echo "dart is not on PATH — run this from a shell where it is." >&2
@@ -59,6 +70,14 @@ case "${1:-}" in
     echo "==> Compiling"
     BIN="$ROOT/bin/shorts-factory"
     (cd "$ROOT" && dart compile exe bin/shorts_factory.dart -o "$BIN" >/dev/null)
+
+    # Public and a scheduled publish time cannot both be honoured, so asking
+    # for public means going live on upload.
+    NOW_ARG=""
+    if [ "$PRIVACY" = "public" ]; then
+      NOW_ARG="
+    <string>--now</string>"
+    fi
 
     mkdir -p "$HOME/Library/LaunchAgents" "$ROOT/logs"
     cat > "$PLIST" <<PLIST_END
@@ -74,6 +93,8 @@ case "${1:-}" in
     <string>--publish</string>
     <string>--max-uploads</string>
     <string>$PER_RUN</string>
+    <string>--privacy</string>
+    <string>$PRIVACY</string>$NOW_ARG
   </array>
   <key>WorkingDirectory</key><string>$ROOT</string>
   <key>StartInterval</key><integer>$((EVERY * 60))</integer>
@@ -87,7 +108,12 @@ PLIST_END
     launchctl bootout "$TARGET" 2>/dev/null || true
     launchctl bootstrap "gui/$(id -u)" "$PLIST"
 
-    echo "Installed. Every $EVERY minutes it uploads up to $PER_RUN video(s)."
+    echo "Installed. Every $EVERY minutes it uploads up to $PER_RUN video(s)"
+    if [ "$PRIVACY" = "public" ]; then
+      echo "as PUBLIC, live the moment each one finishes."
+    else
+      echo "as $PRIVACY."
+    fi
     echo
     echo "  log      : $ROOT/logs/scheduled-publish.log"
     echo "  status   : $0 status"

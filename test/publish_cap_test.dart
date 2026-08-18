@@ -55,4 +55,25 @@ void main() {
       expect(YoutubeUploader.nextFreeSlot(history, limit: 17), isNull);
     });
   });
+
+  group('going live on upload', () {
+    // YouTube accepts a publish time only on a private video, so asking for
+    // slots and asking for public are contradictory settings.
+
+    test('a schedule and a public upload cannot both be honoured', () {
+      final slots = PublishSchedule.parse(const ['14:00', '15:00']);
+
+      expect(slots.isEmpty, isFalse);
+      expect(slots.nextSlots(2, from: DateTime(2026, 8, 18, 10)), hasLength(2),
+          reason: 'these times would each force the video private');
+    });
+
+    test('no slots is what lets a video go up public', () {
+      const none = PublishSchedule([]);
+
+      expect(none.isEmpty, isTrue);
+      expect(none.nextSlots(3, from: DateTime(2026, 8, 18, 10)), isEmpty,
+          reason: 'nothing to hold it private for');
+    });
+  });
 }

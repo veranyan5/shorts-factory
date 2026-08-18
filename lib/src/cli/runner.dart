@@ -165,6 +165,7 @@ class Runner {
           waitForSlot: args.flag('wait'),
           pace: _paceFrom(args.option('pace')),
           maxUploads: _maxUploadsFrom(args.option('max-uploads')),
+          publishNow: args.flag('now'),
         );
         return ExitCodes.ok;
       } on PermanentFailure catch (e) {
@@ -725,6 +726,7 @@ class Runner {
     bool waitForSlot = false,
     Duration? pace,
     int? maxUploads,
+    bool publishNow = false,
   }) async {
     final metadata = _loadExistingMetadata();
     final approvals = ReviewSession.load(paths.approvalsFile);
@@ -807,9 +809,20 @@ class Runner {
 
     // Assigned before the first upload so the whole batch lands on a known
     // set of times, rather than drifting with however long each one takes.
-    final schedule = config.schedule.enabled
+    // A scheduled publish time and an immediate one are the same setting:
+    // YouTube only accepts publishAt on a private video, so asking for slots
+    // and asking for public are contradictory. --now says which wins,
+    // without having to edit the config the window also reads.
+    final schedule = config.schedule.enabled && !publishNow
         ? PublishSchedule.parse(config.schedule.slots)
         : const PublishSchedule([]);
+    if (publishNow && config.schedule.enabled) {
+      log.info('Ignoring the configured slots: --now means these go live as '
+          'they upload.');
+    }
+    if (schedule.isEmpty && privacy == 'public') {
+      log.info('These go public the moment each one finishes uploading.');
+    }
     final slots = schedule.nextSlots(todo.length, from: DateTime.now());
     if (slots.isNotEmpty) {
       log.info('Scheduling ${slots.length} video(s); the first goes live at '
@@ -2076,6 +2089,12 @@ class Runner {
         'publish',
         negatable: false,
         help: 'Upload approved videos to YouTube.',
+      )
+      ..addFlag(
+        'now',
+        negatable: false,
+        help: 'With --publish: go live as each upload finishes, instead of '
+            'holding them private until the configured slots.',
       )
       ..addOption(
         'max-uploads',

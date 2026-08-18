@@ -154,10 +154,17 @@ this machine sleeps after a minute of idle anyway. So instead of a run that
 must survive for hours, schedule many short ones that need not:
 
 ```bash
-tool/schedule_publishing.sh install 60 2    # every 60 minutes, 2 at a time
+tool/schedule_publishing.sh install 60 2 public   # every hour, 2 at a time
 tool/schedule_publishing.sh status
 tool/schedule_publishing.sh uninstall
 ```
+
+Privacy is the fourth argument: `private` (the default), `unlisted` or
+`public`. Asking for `public` also drops the configured slots, because
+YouTube accepts a publish time only on a private video — `status.publishAt`
+and `privacyStatus: public` are contradictory, and the API resolves it by
+keeping the video private until the slot. Uploading an hour apart already
+spreads them, so scheduling on top buys nothing.
 
 Each run uploads at most `--max-uploads` videos and exits. The queue lives on
 disk, every upload is recorded the moment it succeeds, and a run with nothing
