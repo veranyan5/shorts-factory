@@ -8,6 +8,7 @@ import 'package:shorts_factory_app/batch_store.dart';
 import 'package:shorts_factory_app/home_screen.dart';
 import 'package:shorts_factory_app/log_sink.dart';
 import 'package:shorts_factory_app/pipeline_runner.dart';
+import 'package:shorts_factory_app/scheduler_service.dart';
 import 'package:shorts_factory_app/theme.dart';
 
 /// Sizes worth surviving: a half-screen window, a laptop, a wide display.
@@ -87,13 +88,16 @@ void main() {
         child: SizedBox.expand(),
       );
 
-  Widget app() => MaterialApp(
+  /// Stands in for the real one, which shells out to launchctl the moment it
+  /// is built. A widget test has no way to answer that.
+  Widget app({SchedulerService? scheduler}) => MaterialApp(
         theme: Ui.dark(),
         home: HomeScreen(
           store: store,
           logSink: logSink,
           runner: runner,
           videoBuilder: stubVideo,
+          scheduler: scheduler ?? _QuietScheduler(dir.path),
         ),
       );
 
@@ -169,4 +173,49 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
+
+  for (final size in _sizes) {
+    testWidgets('the publish panel fits at ${size.width.toInt()}px',
+        (tester) async {
+      // The panel carries the channel window, the pacing controls and the
+      // background job's card, which is a lot of rows for a 680px window.
+      tester.view
+        ..physicalSize = size
+        ..devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(app());
+      await tester.pump();
+
+      await tester.tap(find.textContaining('Publish ('));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('the publish panel offers to keep uploading unattended',
+      (tester) async {
+    // The point of the card: a queue that survives the window being closed.
+    tester.view
+      ..physicalSize = const Size(1280, 900)
+      ..devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(app());
+    await tester.pump();
+    await tester.tap(find.textContaining('Publish ('));
+    await tester.pump();
+
+    expect(find.text('Keep uploading without me'), findsOneWidget);
+    expect(find.text('Turn on'), findsOneWidget);
+  });
+}
+
+/// A scheduler that reports nothing and starts nothing.
+class _QuietScheduler extends SchedulerService {
+  _QuietScheduler(String root) : super(projectRoot: root);
+
+  @override
+  Future<void> refresh() async {}
 }

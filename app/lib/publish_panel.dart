@@ -2,12 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:shorts_factory/shorts_factory.dart';
 
 import 'batch_store.dart';
+import 'scheduler_card.dart';
+import 'scheduler_service.dart';
 
 /// The upload queue: what will go up, how it went, and what went wrong.
 class PublishPanel extends StatefulWidget {
-  const PublishPanel({super.key, required this.store});
+  const PublishPanel({super.key, required this.store, this.scheduler});
 
   final BatchStore store;
+
+  /// Injected so a widget test can hold one that does not start processes.
+  /// The real one shells out to launchctl the moment it is built, which a
+  /// test has no way to answer.
+  final SchedulerService? scheduler;
 
   @override
   State<PublishPanel> createState() => _PublishPanelState();
@@ -23,6 +30,19 @@ class _PublishPanelState extends State<PublishPanel> {
 
   /// Whether a full channel pauses the queue rather than ending it.
   bool _waitForSlot = true;
+
+  /// The background job, which keeps uploading after this window is closed.
+  late final SchedulerService _scheduler = widget.scheduler ??
+      SchedulerService(projectRoot: widget.store.projectRoot);
+
+  /// Only the one this panel made is this panel's to dispose.
+  late final bool _ownsScheduler = widget.scheduler == null;
+
+  @override
+  void dispose() {
+    if (_ownsScheduler) _scheduler.dispose();
+    super.dispose();
+  }
 
   /// Slots the operator can spread a batch across, in local time.
   ///
@@ -43,16 +63,23 @@ class _PublishPanelState extends State<PublishPanel> {
     final store = widget.store;
     final queue = store.pendingUpload;
 
-    return Padding(
+    // One scroll for the whole panel rather than a fixed head over a
+    // scrolling list: the controls grew past the height of a laptop window,
+    // and a head that cannot scroll simply loses its last row.
+    return ListView(
       padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+      children: [
+          // Wrapped rather than a Row: at 900px the title, the privacy
+          // dropdown and a button reading "Stop after this one" do not fit
+          // side by side, and a Spacer cannot make room that is not there.
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text('Ready to upload',
                   style: Theme.of(context).textTheme.titleLarge),
-              const Spacer(),
               DropdownButton<String>(
                 value: _privacy,
                 onChanged: store.isPublishing
@@ -64,7 +91,6 @@ class _PublishPanelState extends State<PublishPanel> {
                   DropdownMenuItem(value: 'public', child: Text('Public')),
                 ],
               ),
-              const SizedBox(width: 12),
               if (store.isPublishing)
                 OutlinedButton.icon(
                   onPressed: store.cancelPublishing,
@@ -90,6 +116,11 @@ class _PublishPanelState extends State<PublishPanel> {
           ),
           const SizedBox(height: 12),
           _ChannelWindow(store: store),
+          const SizedBox(height: 12),
+          ListenableBuilder(
+            listenable: _scheduler,
+            builder: (context, _) => SchedulerCard(scheduler: _scheduler),
+          ),
           const SizedBox(height: 12),
           Row(
             children: [
@@ -166,25 +197,22 @@ class _PublishPanelState extends State<PublishPanel> {
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 20),
-          Expanded(
-            child: queue.isEmpty && store.uploads.isEmpty
-                ? const Center(child: Text('Nothing approved is waiting.'))
-                : ListView(
-                    children: [
-                      for (final video in store.videos)
-                        if (video.isPendingUpload ||
-                            store.uploads.containsKey(video.scriptId))
-                          _QueueRow(
-                            title: video.title,
-                            state: store.uploads[video.scriptId],
-                            error: store.uploadErrors[video.scriptId],
-                            url: video.published?.url,
-                          ),
-                    ],
-                  ),
-          ),
-        ],
-      ),
+          if (queue.isEmpty && store.uploads.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 32),
+              child: Center(child: Text('Nothing approved is waiting.')),
+            )
+          else
+            for (final video in store.videos)
+              if (video.isPendingUpload ||
+                  store.uploads.containsKey(video.scriptId))
+                _QueueRow(
+                  title: video.title,
+                  state: store.uploads[video.scriptId],
+                  error: store.uploadErrors[video.scriptId],
+                  url: video.published?.url,
+                ),
+      ],
     );
   }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'batch_store.dart';
+import 'scheduler_service.dart';
 import 'log_sink.dart';
 import 'pipeline_bar.dart';
 import 'pipeline_runner.dart';
@@ -22,6 +23,7 @@ class HomeScreen extends StatefulWidget {
     required this.logSink,
     required this.runner,
     this.videoBuilder,
+    this.scheduler,
   });
 
   final BatchStore store;
@@ -31,6 +33,9 @@ class HomeScreen extends StatefulWidget {
   /// Passed through to the review panel so the window can be laid out in a
   /// test, where the real player's native libraries are absent.
   final Widget Function(BuildContext context)? videoBuilder;
+
+  /// Injected in tests, which cannot answer a launchctl call.
+  final SchedulerService? scheduler;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -123,6 +128,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               showPublish: _showPublish,
                               showList: _showListOnNarrow,
                               videoBuilder: widget.videoBuilder,
+                              scheduler: widget.scheduler,
                             ),
                     ),
                     if (_showLog)
@@ -158,6 +164,7 @@ class _Body extends StatelessWidget {
     required this.showPublish,
     required this.showList,
     this.videoBuilder,
+    this.scheduler,
   });
 
   final BatchStore store;
@@ -166,10 +173,13 @@ class _Body extends StatelessWidget {
   final bool showList;
   final Widget Function(BuildContext context)? videoBuilder;
 
+  /// Injected in tests, which cannot answer a launchctl call.
+  final SchedulerService? scheduler;
+
   @override
   Widget build(BuildContext context) {
     final work = showPublish
-        ? PublishPanel(store: store)
+        ? PublishPanel(store: store, scheduler: scheduler)
         : ReviewPanel(store: store, videoBuilder: videoBuilder);
 
     // On a narrow window the list and the work take turns rather than sharing
