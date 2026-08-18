@@ -343,6 +343,105 @@ class YoutubeUploader {
         .length;
   }
 
+  /// Uploads inside the trailing 24 hours, counting every one of them.
+  ///
+  /// A different window from [uploadedToday], and deliberately so. That one
+  /// models the API quota, which resets at midnight Pacific and is not spent
+  /// by uploads made through the website. This one models the channel's own
+  /// upload limit, which rolls continuously and counts everything that
+  /// reached the channel — a video dragged onto youtube.com fills the same
+  /// bucket as one this pipeline sent.
+  static List<PublishedVideo> uploadsInLastDay(
+    Iterable<PublishedVideo> history, {
+    DateTime? now,
+  }) {
+    final cutoff = (now ?? DateTime.now()).toUtc().subtract(rollingWindow);
+    return history
+        .where((v) => v.uploadedAt.toUtc().isAfter(cutoff))
+        .toList()
+      ..sort((a, b) => a.uploadedAt.compareTo(b.uploadedAt));
+  }
+
+  /// The window the channel limit counts over.
+  static const rollingWindow = Duration(hours: 24);
+
+  /// When the next upload becomes possible, given a ceiling of [limit].
+  ///
+  /// The oldest upload still inside the window is the one whose leaving frees
+  /// a place, so the answer is that upload's time plus the window. Null when
+  /// there is room already.
+  static DateTime? nextFreeSlot(
+    Iterable<PublishedVideo> history, {
+    required int limit,
+    DateTime? now,
+  }) {
+    final recent = uploadsInLastDay(history, now: now);
+    if (recent.length < limit) return null;
+
+    // With more inside the window than the ceiling allows, waiting for the
+    // oldest alone is not enough: enough of them have to age out to get back
+    // under the ceiling.
+    final mustLeave = recent.length - limit + 1;
+    return recent[mustLeave - 1].uploadedAt.toUtc().add(rollingWindow);
+  }
+
+  /// What the channel actually allowed, learned from a refusal.
+  ///
+  /// The published limit is not a number Google states, it moves with the age
+  /// of the channel and it tightens on bursts. Guessing it produces either a
+  /// block on uploads that would have worked or a run that fails at the same
+  /// place every time. Being told no is the one moment the real ceiling is
+  /// visible, so it is written down.
+  static void recordLimitRefusal(String path, {DateTime? now}) {
+    final at = (now ?? DateTime.now()).toUtc();
+    final observed = uploadsInLastDay(loadHistory(path), now: at).length;
+    if (observed == 0) return;
+
+    final file = File(path);
+    final decoded = file.existsSync() ? jsonDecode(file.readAsStringSync()) : {};
+    final root = decoded is Map
+        ? Map<String, dynamic>.from(decoded)
+        : <String, dynamic>{};
+
+    root['channel_limit'] = {
+      'observed': observed,
+      'at': at.toIso8601String(),
+    };
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(root));
+  }
+
+  /// The ceiling last observed, or [dailyUploadLimit] if none has been.
+  ///
+  /// Forgotten after a fortnight: the limit rises as a channel establishes
+  /// itself, and a ceiling learned when the channel was two weeks old would
+  /// hold it there forever.
+  static int observedChannelLimit(String path, {DateTime? now}) {
+    final file = File(path);
+    if (!file.existsSync()) return dailyUploadLimit;
+    try {
+      final decoded = jsonDecode(file.readAsStringSync());
+      if (decoded is! Map) return dailyUploadLimit;
+      final node = decoded['channel_limit'];
+      if (node is! Map) return dailyUploadLimit;
+
+      final at = DateTime.tryParse(node['at']?.toString() ?? '');
+      final observed = (node['observed'] as num?)?.toInt();
+      if (at == null || observed == null || observed < 1) {
+        return dailyUploadLimit;
+      }
+      final age = (now ?? DateTime.now()).toUtc().difference(at.toUtc());
+      if (age > const Duration(days: 14)) return dailyUploadLimit;
+      return observed;
+    } on FormatException {
+      return dailyUploadLimit;
+    }
+  }
+
+  /// True when YouTube refused because the channel is full for now.
+  static bool isChannelLimit(String message) =>
+      message.contains('daily upload limit');
+
   /// The most recent midnight in Pacific time, as UTC.
   static DateTime quotaResetBefore(DateTime moment) {
     final utc = moment.toUtc();

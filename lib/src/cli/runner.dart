@@ -161,6 +161,8 @@ class Runner {
           log,
           videoDir: args.option('videos'),
           privacy: args.option('privacy') ?? 'private',
+          waitForSlot: args.flag('wait'),
+          pace: _paceFrom(args.option('pace')),
         );
         return ExitCodes.ok;
       } on PermanentFailure catch (e) {
@@ -718,6 +720,8 @@ class Runner {
     Logger log, {
     String? videoDir,
     required String privacy,
+    bool waitForSlot = false,
+    Duration? pace,
   }) async {
     final metadata = _loadExistingMetadata();
     final approvals = ReviewSession.load(paths.approvalsFile);
@@ -742,18 +746,36 @@ class Runner {
       return;
     }
 
-    // The local tally is an estimate: it cannot see uploads made from another
-    // machine, and the project's allowance may have been raised. So it warns
-    // rather than blocks — Google decides, and the loop below stops cleanly
-    // the moment it says no.
-    final alreadyToday = YoutubeUploader.uploadedToday(
-      YoutubeUploader.loadHistory(paths.uploadHistoryFile),
-    );
+    // Two different limits, counted two different ways. The API quota resets
+    // at midnight Pacific and is not spent by uploads made through the
+    // website; the channel's own limit rolls continuously and counts those
+    // too. It is the second one that stops a batch in practice.
+    final history = YoutubeUploader.loadHistory(paths.uploadHistoryFile);
+    final channelLimit =
+        YoutubeUploader.observedChannelLimit(paths.uploadHistoryFile);
+    final inWindow = YoutubeUploader.uploadsInLastDay(history).length;
+    final freesAt = YoutubeUploader.nextFreeSlot(history, limit: channelLimit);
+
+    log.info('$inWindow upload(s) in the last 24 hours; the channel last '
+        'allowed $channelLimit.');
+
+    if (freesAt != null) {
+      log.warn('The channel is full for now. The next place opens at '
+          '${_clock(freesAt.toLocal())} (in ${_howLong(freesAt)}).');
+      if (!waitForSlot) {
+        log.say('');
+        log.say('Wait for it with --publish --wait, or put them up by hand '
+            'with --hand-off.');
+        return;
+      }
+    }
+
+    final alreadyToday = YoutubeUploader.uploadedToday(history);
     if (alreadyToday >= YoutubeUploader.dailyUploadLimit) {
-      log.warn('$alreadyToday upload(s) already went through since the quota '
-          'reset. The default allowance covers '
-          '${YoutubeUploader.dailyUploadLimit}, so YouTube may refuse — '
-          'trying anyway.');
+      log.warn('$alreadyToday upload(s) have also spent API quota since '
+          'midnight Pacific, and the allowance covers '
+          '${YoutubeUploader.dailyUploadLimit} — trying anyway, since the '
+          'project may have been granted more.');
     }
 
     final todo = queue;
@@ -810,10 +832,46 @@ class Runner {
           // Save after each one: an interrupted batch must not re-upload
           // what already went up.
           _writePublished(results);
+
+          // Paced on purpose. Seventeen videos went up inside an hour and the
+          // channel then refused the eighteenth: the limit is tighter on
+          // bursts, and a batch fired as fast as the network allows is the
+          // most burst-like thing this pipeline does. Spreading them costs
+          // nothing but wall-clock time, which is being spent waiting either
+          // way.
+          if (pace != null && i < todo.length - 1) {
+            log.info('Pausing ${pace.inMinutes} minute(s) before the next '
+                'one, so the batch does not go up as a burst.');
+            await Future<void>.delayed(pace);
+          }
         } on PermanentFailure catch (e) {
           log.error('#${entry.scriptId} failed: ${e.message}');
-          // Every further attempt would fail the same way and each one costs
-          // another round trip; the rest go up by hand instead.
+
+          // Matched on what the refusal means rather than on a word in its
+          // text: the channel-limit message contains "quota" only to say
+          // that the quota is not what went wrong.
+          if (YoutubeUploader.isChannelLimit(e.message)) {
+            // Being refused is the one moment the real ceiling is visible.
+            YoutubeUploader.recordLimitRefusal(paths.uploadHistoryFile);
+
+            final again = YoutubeUploader.nextFreeSlot(
+              YoutubeUploader.loadHistory(paths.uploadHistoryFile),
+              limit: YoutubeUploader
+                  .observedChannelLimit(paths.uploadHistoryFile),
+            );
+            if (again == null) break;
+
+            log.warn('The next place opens at ${_clock(again.toLocal())} '
+                '(in ${_howLong(again)}).');
+            if (!waitForSlot) break;
+
+            await _sleepUntil(again, log);
+            i--; // This one never went up, so it is still first in the queue.
+            continue;
+          }
+
+          // Anything else would fail the same way for every remaining video
+          // and each attempt costs a round trip.
           if (e.message.contains('quota')) break;
         }
       }
@@ -855,6 +913,57 @@ class Runner {
     }
     log.say('');
     log.say('Saved: ${paths.publishedFile}');
+  }
+
+  /// Reads --pace, ignoring anything that is not a positive number of
+  /// minutes: a mistyped pace must not silently mean "no pause at all".
+  static Duration? _paceFrom(String? raw) {
+    if (raw == null) return null;
+    final minutes = int.tryParse(raw.trim());
+    if (minutes == null || minutes < 1) {
+      throw ConfigException('--pace must be a positive number of minutes.');
+    }
+    return Duration(minutes: minutes);
+  }
+
+  /// A clock time, for a message about when to come back.
+  static String _clock(DateTime local) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final today = DateTime.now();
+    final sameDay = local.year == today.year &&
+        local.month == today.month &&
+        local.day == today.day;
+    final time = '${two(local.hour)}:${two(local.minute)}';
+    return sameDay ? time : '$time on ${two(local.day)}.${two(local.month)}';
+  }
+
+  /// How far off something is, in the largest unit that still says something.
+  static String _howLong(DateTime moment) {
+    final left = moment.difference(DateTime.now());
+    if (left.inMinutes < 1) return 'under a minute';
+    if (left.inMinutes < 90) return '${left.inMinutes} minutes';
+    final hours = left.inHours;
+    final minutes = left.inMinutes % 60;
+    return minutes == 0 ? '$hours hours' : '${hours}h ${minutes}m';
+  }
+
+  /// Waits until [moment], saying so often enough that the run does not look
+  /// hung, and rarely enough to be readable.
+  Future<void> _sleepUntil(DateTime moment, Logger log) async {
+    log.info('Waiting until ${_clock(moment.toLocal())}. '
+        'Stop with Ctrl-C — nothing is lost, the uploads that went up are '
+        'already recorded.');
+
+    while (DateTime.now().isBefore(moment)) {
+      final left = moment.difference(DateTime.now());
+      final step = left < const Duration(minutes: 10)
+          ? left + const Duration(seconds: 5)
+          : const Duration(minutes: 10);
+      await Future<void>.delayed(step);
+      if (DateTime.now().isBefore(moment)) {
+        log.info('Still waiting — ${_howLong(moment)} to go.');
+      }
+    }
   }
 
   /// Writes and renders one long horizontal video about a single thing.
@@ -1934,6 +2043,17 @@ class Runner {
         'publish',
         negatable: false,
         help: 'Upload approved videos to YouTube.',
+      )
+      ..addOption(
+        'pace',
+        help: 'With --publish: minutes to leave between uploads, so a batch '
+            'does not go up as a burst.',
+      )
+      ..addFlag(
+        'wait',
+        negatable: false,
+        help: 'With --publish: when the channel is full, wait for the next '
+            'place instead of stopping.',
       )
       ..addOption(
         'privacy',

@@ -118,6 +118,46 @@ starts — a memory archived along with the batch would not be a memory at all.
 Reusing a topic is allowed and only prints a warning: already-published ideas
 are excluded either way, but a fresh topic gives the model more room.
 
+## When the channel says no
+
+Two different limits refuse an upload, and they are counted two different
+ways.
+
+The **API quota** is 1,600 units per upload out of a daily 10,000, it resets
+at midnight Pacific, and uploads made through the website do not spend it.
+
+The **channel's own upload limit** is the one that actually stops a batch. It
+is not in Cloud Console, no project setting affects it, it rolls continuously
+over 24 hours, it counts everything that reached the channel including hand
+uploads, and it is tighter on young channels and on bursts.
+
+The pipeline models both. Before uploading it says how many went up in the
+trailing 24 hours and what the channel last allowed; when the channel is
+full it says when the next place opens rather than failing into a wall:
+
+```
+17 upload(s) in the last 24 hours; the channel last allowed 17.
+The channel is full for now. The next place opens at 20:31 (in 2h 27m).
+```
+
+The ceiling is learned rather than assumed. Google does not publish the
+number and it moves, so being refused is the one moment the real limit is
+visible — it is written into `output/upload_history.json` and forgotten again
+after a fortnight, since a ceiling learned on a two-week-old channel would
+otherwise hold it there forever.
+
+Two flags turn waiting into something that does not need watching:
+
+```bash
+dart run :shorts_factory --publish --wait --pace 20
+```
+
+`--wait` sleeps until the next place opens and carries on. `--pace` leaves a
+gap between uploads. The gap matters: seventeen videos went up inside one
+hour and the channel refused the eighteenth. Firing a batch as fast as the
+network allows is the most burst-like thing this pipeline does, and bursts
+are what the limit tightens against.
+
 ## Uploading more than the API allows
 
 The YouTube API pays 1,600 quota units per upload out of a daily 10,000, so six
