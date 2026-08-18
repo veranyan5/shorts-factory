@@ -17,6 +17,13 @@ class _PublishPanelState extends State<PublishPanel> {
   String _privacy = 'private';
   bool _scheduled = true;
 
+  /// Minutes left between uploads. The channel's limit tightens on bursts,
+  /// and a queue sent as fast as the network allows is a burst.
+  int _paceMinutes = 15;
+
+  /// Whether a full channel pauses the queue rather than ending it.
+  bool _waitForSlot = true;
+
   /// Slots the operator can spread a batch across, in local time.
   ///
   /// Publishing ten videos in the same second puts them in competition with
@@ -71,6 +78,10 @@ class _PublishPanelState extends State<PublishPanel> {
                       : () => store.publishApproved(
                             privacy: _privacy,
                             slots: _slotsFor(queue.length),
+                            pace: _paceMinutes > 0
+                                ? Duration(minutes: _paceMinutes)
+                                : null,
+                            waitForSlot: _waitForSlot,
                           ),
                   icon: const Icon(Icons.cloud_upload),
                   label: Text('Upload ${queue.length}'),
@@ -78,6 +89,47 @@ class _PublishPanelState extends State<PublishPanel> {
             ],
           ),
           const SizedBox(height: 12),
+          _ChannelWindow(store: store),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              const Text('Leave'),
+              const SizedBox(width: 8),
+              DropdownButton<int>(
+                value: _paceMinutes,
+                onChanged: store.isPublishing
+                    ? null
+                    : (value) => setState(() => _paceMinutes = value ?? 15),
+                items: const [
+                  DropdownMenuItem(value: 0, child: Text('no gap')),
+                  DropdownMenuItem(value: 5, child: Text('5 min')),
+                  DropdownMenuItem(value: 15, child: Text('15 min')),
+                  DropdownMenuItem(value: 30, child: Text('30 min')),
+                  DropdownMenuItem(value: 60, child: Text('1 hour')),
+                ],
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text('between uploads. Sending a batch all at once is '
+                    'what makes the channel tighten its limit.'),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              Switch(
+                value: _waitForSlot,
+                onChanged: store.isPublishing
+                    ? null
+                    : (value) => setState(() => _waitForSlot = value),
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text('When the channel is full, wait for the next '
+                    'place instead of stopping.'),
+              ),
+            ],
+          ),
           Row(
             children: [
               Switch(
@@ -222,5 +274,67 @@ class _StateIcon extends StatelessWidget {
         Icon(Icons.error_outline, size: 18, color: scheme.error),
       _ => Icon(Icons.circle_outlined, size: 18, color: scheme.outline),
     };
+  }
+}
+
+/// What the channel will accept right now.
+///
+/// Shown before the button is pressed rather than discovered by being
+/// refused. The limit is on the channel, not on this app: uploading from
+/// here, from the command line or from youtube.com fills the same bucket.
+class _ChannelWindow extends StatelessWidget {
+  const _ChannelWindow({required this.store});
+
+  final BatchStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final waiting = store.waitingUntil;
+    final free = store.channelFreesAt;
+    final inWindow = store.uploadsInWindow;
+    final limit = store.channelLimit;
+
+    final (icon, colour, message) = switch ((waiting, free)) {
+      (final until?, _) => (
+          Icons.hourglass_top,
+          theme.colorScheme.primary,
+          'Waiting until ${_hhmm(until.toLocal())} — the queue carries on by '
+              'itself. Stop is still available.',
+        ),
+      (_, final opens?) => (
+          Icons.block,
+          theme.colorScheme.error,
+          'The channel is full: $inWindow upload(s) in the last 24 hours, and '
+              'it last allowed $limit. The next place opens at '
+              '${_hhmm(opens.toLocal())}.',
+        ),
+      _ => (
+          Icons.check_circle_outline,
+          theme.colorScheme.primary,
+          '$inWindow upload(s) in the last 24 hours; the channel last allowed '
+              '$limit.',
+        ),
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: colour.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: colour),
+          const SizedBox(width: 10),
+          Expanded(child: Text(message, style: theme.textTheme.bodySmall)),
+        ],
+      ),
+    );
+  }
+
+  static String _hhmm(DateTime local) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(local.hour)}:${two(local.minute)}';
   }
 }

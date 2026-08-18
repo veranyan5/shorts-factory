@@ -124,4 +124,66 @@ void main() {
     expect(store.selectedId, 2);
     expect(ReviewSession.load(paths.approvalsFile), isEmpty);
   });
+
+  group('what the channel will take', () {
+    void writeUploads(int count, {required Duration ago, int? observedLimit}) {
+      final at = DateTime.now().toUtc().subtract(ago);
+      File(paths.uploadHistoryFile).writeAsStringSync(jsonEncode({
+        'uploads': [
+          for (var i = 1; i <= count; i++)
+            {
+              'script_id': i,
+              'video_id': 'v$i',
+              'title': 'Video $i',
+              'uploaded_at': at.toIso8601String(),
+              'privacy_status': 'private',
+            },
+        ],
+        if (observedLimit != null)
+          'channel_limit': {
+            'observed': observedLimit,
+            'at': DateTime.now().toUtc().toIso8601String(),
+          },
+      }));
+    }
+
+    test('an empty history reads as room to upload', () {
+      expect(store.uploadsInWindow, 0);
+      expect(store.channelFreesAt, isNull);
+    });
+
+    test('counts what went up inside the rolling window', () {
+      writeUploads(3, ago: const Duration(hours: 2));
+
+      expect(store.uploadsInWindow, 3);
+    });
+
+    test('yesterday does not count against today', () {
+      writeUploads(5, ago: const Duration(hours: 30));
+
+      expect(store.uploadsInWindow, 0);
+      expect(store.channelFreesAt, isNull);
+    });
+
+    test('a full channel reports when the next place opens', () {
+      // Seventeen went up two hours ago and seventeen is what the channel
+      // allowed, so the next place is twenty-two hours away.
+      writeUploads(17, ago: const Duration(hours: 2), observedLimit: 17);
+
+      final free = store.channelFreesAt;
+
+      expect(free, isNotNull);
+      expect(
+        free!.difference(DateTime.now()).inHours,
+        closeTo(21, 1),
+      );
+    });
+
+    test('the ceiling comes from what the channel last allowed', () {
+      writeUploads(17, ago: const Duration(hours: 2), observedLimit: 17);
+
+      expect(store.channelLimit, 17,
+          reason: 'not the six the code used to assume');
+    });
+  });
 }

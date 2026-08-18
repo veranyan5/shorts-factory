@@ -137,9 +137,33 @@ class BatchStore extends ChangeNotifier {
   /// upload rather than aborting it — an aborted upload spends quota for
   /// nothing and can leave the log unwritten, which becomes a duplicate on
   /// the next run.
+  /// When the channel will take another upload, or null while it has room.
+  ///
+  /// Read by the panel so the window is visible before the button is pressed
+  /// rather than discovered by being refused.
+  DateTime? get channelFreesAt => YoutubeUploader.nextFreeSlot(
+        YoutubeUploader.loadHistory(paths.uploadHistoryFile),
+        limit: channelLimit,
+      );
+
+  /// How many uploads sit inside the channel's rolling 24 hour window.
+  int get uploadsInWindow => YoutubeUploader.uploadsInLastDay(
+        YoutubeUploader.loadHistory(paths.uploadHistoryFile),
+      ).length;
+
+  /// The ceiling the channel last allowed.
+  int get channelLimit =>
+      YoutubeUploader.observedChannelLimit(paths.uploadHistoryFile);
+
+  /// Set while the queue is paused waiting for the channel, so the window can
+  /// say what it is doing instead of looking hung.
+  DateTime? waitingUntil;
+
   Future<void> publishApproved({
     required String privacy,
     List<DateTime> slots = const [],
+    Duration? pace,
+    bool waitForSlot = false,
   }) async {
     if (isPublishing) return;
 
@@ -204,19 +228,82 @@ class BatchStore extends ChangeNotifier {
           uploads[video.scriptId] = UploadState.done;
           log.info('#${video.scriptId} -> ${result.url}');
         } on PermanentFailure catch (e) {
-          // One failure must not stop the queue: the rest may be perfectly
-          // uploadable, and finding that out costs nothing.
           uploads[video.scriptId] = UploadState.failed;
           uploadErrors[video.scriptId] = e.message;
           log.error('#${video.scriptId} failed: ${e.message}');
+
+          // A channel refusal is the exception to the rule below. Every
+          // remaining video would be refused the same way, and marking
+          // twenty of them failed in a row says the batch is broken when
+          // what happened is that the channel is full for a few hours.
+          if (YoutubeUploader.isChannelLimit(e.message)) {
+            YoutubeUploader.recordLimitRefusal(paths.uploadHistoryFile);
+            uploads[video.scriptId] = UploadState.waiting;
+
+            final free = channelFreesAt;
+            if (free == null || !waitForSlot) {
+              log.warn(free == null
+                  ? 'The channel is full for now.'
+                  : 'The channel is full until ${_clock(free.toLocal())}. '
+                      'The rest are still waiting.');
+              notifyListeners();
+              break;
+            }
+
+            log.warn('The channel is full until ${_clock(free.toLocal())} — '
+                'waiting. Stop is still available.');
+            if (!await _waitUntil(free)) break;
+
+            index--; // This one never went up.
+            continue;
+          }
+
+          // Anything else: one failure must not stop the queue, since the
+          // rest may be perfectly uploadable and finding out costs nothing.
         }
         notifyListeners();
+
+        // Paced on purpose: the channel limit tightens on bursts, and a
+        // queue uploaded as fast as the network allows is the most burst-
+        // like thing this app does.
+        if (pace != null && video != queue.last && !_cancelRequested) {
+          log.info('Pausing ${pace.inMinutes} minute(s) before the next one.');
+          if (!await _waitUntil(DateTime.now().add(pace))) break;
+        }
       }
     } finally {
       uploader.close();
       auth.close();
       isPublishing = false;
+      waitingUntil = null;
       refresh();
     }
+  }
+
+  /// Sleeps until [moment], in short steps so Stop still answers promptly.
+  ///
+  /// Returns false when the wait was cancelled, so the caller stops rather
+  /// than carrying on as though it had waited.
+  Future<bool> _waitUntil(DateTime moment) async {
+    waitingUntil = moment;
+    notifyListeners();
+
+    while (DateTime.now().isBefore(moment)) {
+      if (_cancelRequested) {
+        waitingUntil = null;
+        notifyListeners();
+        return false;
+      }
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+
+    waitingUntil = null;
+    notifyListeners();
+    return true;
+  }
+
+  static String _clock(DateTime local) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(local.hour)}:${two(local.minute)}';
   }
 }
