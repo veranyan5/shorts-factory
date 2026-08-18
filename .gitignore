@@ -26,3 +26,6 @@ app/build/
 dist/
 app/.dart_tool/
 app/pubspec.lock
+
+# Compiled binary for the scheduled publish job.
+bin/shorts-factory

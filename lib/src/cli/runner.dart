@@ -164,6 +164,7 @@ class Runner {
           privacy: args.option('privacy') ?? 'private',
           waitForSlot: args.flag('wait'),
           pace: _paceFrom(args.option('pace')),
+          maxUploads: _maxUploadsFrom(args.option('max-uploads')),
         );
         return ExitCodes.ok;
       } on PermanentFailure catch (e) {
@@ -723,6 +724,7 @@ class Runner {
     required String privacy,
     bool waitForSlot = false,
     Duration? pace,
+    int? maxUploads,
   }) async {
     final metadata = _loadExistingMetadata();
     final approvals = ReviewSession.load(paths.approvalsFile);
@@ -779,7 +781,17 @@ class Runner {
           'project may have been granted more.');
     }
 
-    final todo = queue;
+    // Capped so a scheduled run does a little and exits, instead of holding
+    // the machine for hours. Several short runs an hour apart are also the
+    // least burst-like way to empty a queue, which is what the channel limit
+    // rewards.
+    final todo = maxUploads == null || maxUploads >= queue.length
+        ? queue
+        : queue.take(maxUploads).toList();
+    if (todo.length < queue.length) {
+      log.info('Uploading ${todo.length} of ${queue.length} this run; the '
+          'rest wait for the next one.');
+    }
 
     final auth = YoutubeAuth(
       clientId: env['GOOGLE_CLIENT_ID'] ?? '',
@@ -924,6 +936,16 @@ class Runner {
     }
     log.say('');
     log.say('Saved: ${paths.publishedFile}');
+  }
+
+  /// Reads --max-uploads, refusing a value that would mean "none".
+  static int? _maxUploadsFrom(String? raw) {
+    if (raw == null) return null;
+    final count = int.tryParse(raw.trim());
+    if (count == null || count < 1) {
+      throw ConfigException('--max-uploads must be a positive whole number.');
+    }
+    return count;
   }
 
   /// Reads --pace, ignoring anything that is not a positive number of
@@ -2054,6 +2076,11 @@ class Runner {
         'publish',
         negatable: false,
         help: 'Upload approved videos to YouTube.',
+      )
+      ..addOption(
+        'max-uploads',
+        help: 'With --publish: upload at most this many and exit. Meant for '
+            'a scheduled run that repeats.',
       )
       ..addOption(
         'pace',

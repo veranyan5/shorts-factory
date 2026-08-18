@@ -146,7 +146,43 @@ visible — it is written into `output/upload_history.json` and forgotten again
 after a fortnight, since a ceiling learned on a two-week-old channel would
 otherwise hold it there forever.
 
-### Leaving it to run
+### Leaving it to run unattended
+
+The honest way to walk away is not one long process. A Mac cannot be relied
+on to hold one: closing the lid sleeps it whatever assertions are held, and
+this machine sleeps after a minute of idle anyway. So instead of a run that
+must survive for hours, schedule many short ones that need not:
+
+```bash
+tool/schedule_publishing.sh install 60 2    # every 60 minutes, 2 at a time
+tool/schedule_publishing.sh status
+tool/schedule_publishing.sh uninstall
+```
+
+Each run uploads at most `--max-uploads` videos and exits. The queue lives on
+disk, every upload is recorded the moment it succeeds, and a run with nothing
+to do costs a second — so a missed run needs no recovery, and an hour between
+runs is the least burst-like way there is to empty a queue.
+
+Two things it cannot do for you.
+
+It does not wake a sleeping Mac. launchd runs a missed job when the machine
+next wakes, so an overnight sleep delivers the whole queue at once in the
+morning — the burst this exists to avoid. Schedule the wakes as well:
+
+```bash
+sudo pmset repeat wakeorpoweron MTWRFSU 09:00:00
+```
+
+And macOS withholds Desktop, Documents and Downloads from background jobs, so
+a project living in one of them is refused before it starts — silently, as
+"Operation not permitted" in a log nobody reads. The install runs the job once
+and reads that log, so the answer is a printed instruction rather than an
+empty queue in the morning. It schedules a compiled binary partly for this: the
+grant is then made to this project's own executable rather than to the whole
+Dart SDK.
+
+### Keeping it awake while it runs
 
 A paced run is mostly spent waiting on purpose, so it has to survive being
 left alone. While pacing or waiting, the publish stage holds a power
