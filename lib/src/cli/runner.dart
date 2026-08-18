@@ -849,7 +849,10 @@ class Runner {
           if (pace != null && i < todo.length - 1) {
             log.info('Pausing ${pace.inMinutes} minute(s) before the next '
                 'one, so the batch does not go up as a burst.');
-            await Future<void>.delayed(pace);
+            // Against the wall clock rather than a timer: a timer stops
+            // advancing while the Mac is asleep, so a lid closed mid-pause
+            // would add the whole gap again on waking.
+            await _sleepUntil(DateTime.now().add(pace), log);
           }
         } on PermanentFailure catch (e) {
           log.error('#${entry.scriptId} failed: ${e.message}');
