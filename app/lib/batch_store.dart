@@ -186,6 +186,12 @@ class BatchStore extends ChangeNotifier {
       privacyStatus: privacy,
     );
 
+    // The queue now spends most of its time waiting on purpose, and this
+    // machine sleeps after a minute of idle.
+    final awake = (pace != null || waitForSlot)
+        ? await KeepAwake.hold(log, because: 'while the queue runs')
+        : null;
+
     isPublishing = true;
     _cancelRequested = false;
     uploads
@@ -272,6 +278,7 @@ class BatchStore extends ChangeNotifier {
         }
       }
     } finally {
+      awake?.release();
       uploader.close();
       auth.close();
       isPublishing = false;

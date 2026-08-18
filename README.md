@@ -146,6 +146,23 @@ visible — it is written into `output/upload_history.json` and forgotten again
 after a fortnight, since a ceiling learned on a two-week-old channel would
 otherwise hold it there forever.
 
+### Leaving it to run
+
+A paced run is mostly spent waiting on purpose, so it has to survive being
+left alone. While pacing or waiting, the publish stage holds a power
+assertion (`caffeinate`) for exactly as long as the queue lasts, released on
+exit — including on Ctrl-C or a crash, so the machine is never left awake for
+hours by accident.
+
+**Closing the lid still sleeps the Mac.** No assertion beats it, short of
+clamshell mode with power and an external display. What is covered is walking
+away from an open laptop, which without this would sleep after a minute of
+idle and resume only when somebody touched the keyboard.
+
+Being interrupted is safe either way. Each upload is recorded to
+`output/metadata/published.json` the moment it succeeds, so a queue that dies
+halfway picks up where it stopped and never uploads the same video twice.
+
 Two flags turn waiting into something that does not need watching:
 
 ```bash

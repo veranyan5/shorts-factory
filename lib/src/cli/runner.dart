@@ -8,6 +8,7 @@ import '../batch/batch_reader.dart';
 import '../config/app_config.dart';
 import '../core/env.dart';
 import '../core/json_io.dart';
+import '../core/keep_awake.dart';
 import '../core/logger.dart';
 import '../core/paths.dart';
 import '../core/retry.dart';
@@ -803,6 +804,12 @@ class Runner {
           '${slots.first}.');
     }
 
+    // A paced or waiting run is mostly spent deliberately idle, and this
+    // machine sleeps after a minute of it.
+    final awake = (pace != null || waitForSlot)
+        ? await KeepAwake.hold(log, because: 'until the queue is done')
+        : null;
+
     final results = Map<int, PublishedVideo>.from(published);
     try {
       for (var i = 0; i < todo.length; i++) {
@@ -876,6 +883,7 @@ class Runner {
         }
       }
     } finally {
+      awake?.release();
       uploader.close();
       auth.close();
     }
